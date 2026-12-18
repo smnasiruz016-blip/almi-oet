@@ -1,13 +1,10 @@
-// Listening audio for an attempt. Serves the PRE-RENDERED file when one exists
-// and falls back to on-demand TTS only for a script that has never been
-// rendered. Audio is generated server-side either way, so the transcript (which
-// carries the answers) never reaches the client. Ownership-scoped to the
-// requesting user's attempt.
+// Listening audio for an attempt. Serves the PRE-RENDERED file, and nothing else: the transcript (which carries the
+// answers) never reaches the client. Ownership-scoped to the requesting user's attempt.
 //
-// Pre-rendered audio is produced offline by scripts/render-audio.ts with Piper
-// and committed to the repo. The fallback is the previous behaviour and still
-// bills OpenAI per play, so a miss is a cost event, not just a slow path — it is
-// logged as one.
+// Pre-rendered audio is produced offline by scripts/render-audio.mts with Piper (free, local voices) and committed to
+// the repo; gate:audio proves every served Listening item has its file. RR-460: the runtime fallback to paid OpenAI TTS
+// for a script that was never rendered is REMOVED — no runtime TTS (network rule). A missing file is now an honest 503
+// and a log line, and gate:audio / scripts/gates/rr460.tsx keep it from shipping.
 
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
@@ -18,8 +15,7 @@ import { hasPaidAccess } from "@/lib/billing/plans";
 import { isTasteActive } from "@/lib/billing/taste";
 import { unlockLabel } from "@/lib/billing/offer";
 import { prisma } from "@/lib/prisma";
-import { synthesizeSpeech, synthesizeDialogue } from "@/lib/ai/openai";
-import { AUDIO_DIR, audioFileName, audioKey, stripLeadingLabel } from "@/lib/oet/audio";
+import { AUDIO_DIR, audioFileName, audioKey } from "@/lib/oet/audio";
 import { serveAudio } from "@/lib/oet/serve-audio";
 import { listeningAudioPolicy } from "@/lib/oet/audio-policy";
 import { onePassDecision, PLAYED_ONCE_MESSAGE } from "@/lib/oet/one-pass";
@@ -99,36 +95,9 @@ export async function GET(
   const file = await prerendered(parsed.data);
   if (file) return serveAudio(file, _req, { noStore: onePass });
 
-  console.warn(
-    `[oet.audio] no rendered file for item ${attempt.item.id} (${attempt.item.title}) — falling back to paid TTS`,
+  console.error(`[oet.audio] no rendered file for item ${attempt.item.id} (${attempt.item.slug}) — no runtime TTS, 503`);
+  return NextResponse.json(
+    { ok: false, error: "This recording is not available right now. Please try another exercise." },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
   );
-  try {
-    const speakers = parsed.data.speakers ?? [];
-    const audio =
-      speakers.length >= 2
-        ? await synthesizeDialogue(parsed.data.audioScript, speakers, user.id)
-        : // 🔴 stripLeadingLabel, not the raw script. A single-speaker item takes
-          // this branch, and its script opens "Presenter: …" — which was spoken
-          // out loud. synthesizeDialogue's own fallback was fixed on 3 September
-          // 2026; this call bypasses it, so it needs the same rule. Both paths
-          // now speak the same words as the offline renderer.
-          await synthesizeSpeech(
-            stripLeadingLabel(parsed.data.audioScript),
-            user.id,
-            speakers[0]?.voice,
-          );
-    return new Response(audio, {
-      headers: {
-        "Content-Type": "audio/mpeg",
-        // Not range-served: this body is synthesised per request, so a second
-        // range request would re-synthesise and re-bill rather than seek.
-        "Accept-Ranges": "none",
-        "Cache-Control": "private, no-store",
-        "X-Audio-Source": "openai-tts",
-      },
-    });
-  } catch (err) {
-    console.error("[oet.audio] tts failed:", err);
-    return NextResponse.json({ ok: false, error: "Audio unavailable" }, { status: 500 });
-  }
 }

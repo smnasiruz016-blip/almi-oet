@@ -14,7 +14,8 @@ import { words as countWords } from "@/lib/oet/words";
 import { useRouter } from "next/navigation";
 import type { OetTaskType } from "@prisma/client";
 import { TIMING } from "@/lib/oet/exam-shape";
-import { secondsRemaining } from "@/lib/oet/deadline";
+import { CLOCK_COPY, secondsRemaining, writingClock, type AfterTime } from "@/lib/oet/deadline";
+import { MIN_LETTER_WORDS } from "@/lib/oet/substance";
 import { usePublishTimer } from "@/components/oet/ExamChrome";
 
 const SUBMIT_BTN =
@@ -28,7 +29,7 @@ function useSubmit(attemptId: string) {
   const [error, setError] = useState<string | null>(null);
   const startedAt = useState(() => Date.now())[0];
 
-  async function submit(response: unknown) {
+  async function submit(response: unknown, afterTime?: AfterTime): Promise<boolean> {
     setSubmitting(true);
     setError(null);
     try {
@@ -39,21 +40,87 @@ function useSubmit(attemptId: string) {
           attemptId,
           response,
           timeSpentSeconds: Math.round((Date.now() - startedAt) / 1000),
+          ...(afterTime ? { afterTime } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
         setError(data.error ?? "Something went wrong. Try again.");
         setSubmitting(false);
-        return;
+        return false;
       }
+      clearDraft(attemptId);
       router.refresh();
+      return true;
     } catch {
       setError("Network error. Try again.");
       setSubmitting(false);
+      return false;
     }
   }
   return { submit, submitting, error };
+}
+
+// ---- RR-460 · drafts and the away choice ------------------------------------
+//
+// A timed section's answers are kept in this browser while the learner works (localStorage, keyed by attempt), so the
+// "Submit what I had" choice has something to submit after a reload, and the Writing clock is kept the same way.
+const draftKey = (attemptId: string) => `oet-draft:${attemptId}`;
+const clockKey = (attemptId: string) => `oet-clock:${attemptId}`;
+function readDraft<T>(attemptId: string): T | null {
+  try {
+    const raw = typeof window === "undefined" ? null : window.localStorage.getItem(draftKey(attemptId));
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+function writeDraft(attemptId: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(draftKey(attemptId), JSON.stringify(value));
+  } catch {
+    /* storage full or blocked: the section still works, only the draft is not kept */
+  }
+}
+function clearDraft(attemptId: string): void {
+  try {
+    window.localStorage.removeItem(draftKey(attemptId));
+    window.localStorage.removeItem(clockKey(attemptId));
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+/** Shown when the section's time ran out while the learner was away (reload or a new visit). Never submits by itself:
+ *  the learner chooses. */
+function AwayChoice({
+  onSubmitWhatIHad,
+  onStartAgain,
+  busy,
+}: {
+  onSubmitWhatIHad: () => void;
+  onStartAgain: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div data-testid="clock-away" role="alert" className="space-y-3 rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-4">
+      <p className="text-sm font-semibold text-almi-ink">{CLOCK_COPY.away}.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" data-testid="clock-submit-what-i-had" onClick={onSubmitWhatIHad} disabled={busy} className={SUBMIT_BTN}>
+          {CLOCK_COPY.submitWhatIHad}
+        </button>
+        <button
+          type="button"
+          data-testid="clock-start-again"
+          onClick={onStartAgain}
+          disabled={busy}
+          className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-almi-ink/20 px-6 py-3 text-sm font-semibold text-almi-ink hover:border-almi-coral disabled:opacity-60"
+        >
+          {CLOCK_COPY.startAgain}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ---- Timing ----------------------------------------------------------------
@@ -155,13 +222,12 @@ function Countdown({ secondsLeft, label }: { secondsLeft: number; label: string 
   );
 }
 
-// When a countdown expires we DISABLE further answering and leave Submit
-// enabled. We deliberately do not auto-submit: OET's Part A is strictly timed,
-// so the limit has to bite, but silently posting a learner's half-finished work
-// on a timer destroys something they cannot get back. Locking the inputs makes
-// the constraint real without taking the decision away from them.
-const TIME_UP_NOTE =
-  "Time is up. You can't change your answers now — submit to see how you did.";
+// RR-460 · THE MOCK COUNTDOWN STANDARD. At zero, while the learner is on the page, the section ends by itself: the
+// inputs lock, this notice shows, and the answers already given are submitted ("auto") so the mock moves on. Before
+// RR-460 the inputs locked and the note said "submit to see how you did" — and the server then refused that submit
+// (PAST_DEADLINE), a dead end. A section that ran out while the learner was AWAY is never submitted for them: they get
+// the explicit choice in AwayChoice.
+const TIME_UP_NOTE = `${CLOCK_COPY.timeUp}. Your answers so far are being submitted.`;
 
 // ---- Shared question types (sanitized — no answer keys) ----
 type Option = { id: string; text: string };
@@ -641,7 +707,19 @@ function ReadingComposer({
   deadlineAt?: string | null;
 }) {
   const { submit, submitting, error } = useSubmit(attemptId);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const router = useRouter();
+  const [answers, setAnswersState] = useState<Record<string, string>>({});
+  // RR-460: the answers are kept in this browser as they are given, for "Submit what I had" after a reload.
+  const setAnswers = (fn: (a: Record<string, string>) => Record<string, string>) =>
+    setAnswersState((a) => {
+      const next = fn(a);
+      writeDraft(attemptId, next);
+      return next;
+    });
+  useEffect(() => {
+    const saved = readDraft<Record<string, string>>(attemptId);
+    if (saved) setAnswersState(saved);
+  }, [attemptId]);
   const p = (payload ?? {}) as {
     texts?: ReadingText[];
     passages?: ReadingText[];
@@ -656,6 +734,38 @@ function ReadingComposer({
   // attempt created before OetAttempt.deadlineAt existed.
   const secondsLeft = useDeadlineCountdown(deadlineAt, limitSeconds);
   const expired = secondsLeft <= 0;
+  // RR-460: AWAY = the server clock had already run out when this page opened; PRESENT = it reached zero while open.
+  // Decided once, when the page opens (in the browser at hydration), so the submit-at-zero below can never fire for a
+  // section that had already run out before the learner arrived.
+  const [away, setAway] = useState(() => Boolean(deadlineAt) && secondsRemaining(deadlineAt) === 0);
+  const [restarting, setRestarting] = useState(false);
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (!expired || away || autoSent.current) return;
+    autoSent.current = true;
+    void submit({ answers: readDraft<Record<string, string>>(attemptId) ?? answers }, "auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expired, away]);
+  async function startAgain() {
+    setRestarting(true);
+    const res = await fetch("/api/oet/restart-clock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ attemptId }),
+    }).catch(() => null);
+    if (res?.ok) {
+      clearDraft(attemptId);
+      setAnswersState({});
+      router.refresh(); // the fresh deadline arrives as a prop; the effect below then leaves the away state
+    }
+    setRestarting(false);
+  }
+  useEffect(() => {
+    if (deadlineAt && (secondsRemaining(deadlineAt) ?? 0) > 0) {
+      setAway(false);
+      autoSent.current = false;
+    }
+  }, [deadlineAt]);
 
   return (
     <div className="space-y-5">
@@ -666,7 +776,14 @@ function ReadingComposer({
           label={taskType === "READING_PART_A" ? "left (Part A)" : "left (Parts B & C)"}
         />
       </div>
-      {expired && (
+      {expired && away && (
+        <AwayChoice
+          busy={submitting || restarting}
+          onSubmitWhatIHad={() => void submit({ answers }, "chosen")}
+          onStartAgain={() => void startAgain()}
+        />
+      )}
+      {expired && !away && (
         <p className="rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-3 text-sm font-semibold text-almi-ink">
           {TIME_UP_NOTE}
         </p>
@@ -686,7 +803,7 @@ function ReadingComposer({
         ))}
       </div>
       {error && <p className="text-sm font-medium text-almi-coral-deep">{error}</p>}
-      <button type="button" data-testid="submit-answers" onClick={() => submit({ answers })} disabled={submitting} className={SUBMIT_BTN}>
+      <button type="button" data-testid="submit-answers" onClick={() => submit({ answers })} disabled={submitting || expired} className={SUBMIT_BTN}>
         {submitting ? "Checking…" : "Submit answers"}
       </button>
     </div>
@@ -704,23 +821,71 @@ function ReadingComposer({
 // 5 + 40 = 45, which is why two OET pages appeared to disagree about 45 vs 40.
 // Both were right. Case notes are readable throughout; only the composer is
 // held shut during the reading phase, which is what the reading time IS.
+const WRITING_T = { readingSeconds: TIMING.writingReadingSeconds, writingSeconds: TIMING.writingWritingSeconds };
+
 function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; prompt: string; payload: unknown }) {
   const { submit, submitting, error } = useSubmit(attemptId);
-  const [text, setText] = useState("");
+  const [text, setTextState] = useState("");
+  // RR-460: the letter is kept in this browser as it is written, for "Submit what I had" after a reload.
+  const setText = (v: string) => {
+    setTextState(v);
+    writeDraft(attemptId, v);
+  };
   const p = payload as { caseNotes?: string; recipient?: string; taskInstruction?: string; wordMin?: number; wordMax?: number };
   // 🔴 THE NUMBER THE LEARNER WATCHES WHILE THEY WRITE. It must be the same
   // number the grader uses, or the counter on screen argues with the mark. It
   // used to split on whitespace and count a bare dash as a word.
   const words = countWords(text);
 
-  const [phase, setPhase] = useState<"reading" | "writing">("reading");
-  const readingLeft = useCountdown(TIMING.writingReadingSeconds, phase === "reading");
-  const writingLeft = useCountdown(TIMING.writingWritingSeconds, phase === "writing");
+  // RR-460: ONE clock from the moment the task was first opened, kept in this browser (localStorage, keyed by attempt).
+  // Before, both countdowns restarted on every mount, so a reload handed out a fresh 5 + 40 minutes.
+  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [away, setAway] = useState(false);
+  const autoSent = useRef(false);
   useEffect(() => {
-    if (phase === "reading" && readingLeft <= 0) setPhase("writing");
-  }, [phase, readingLeft]);
-  const reading = phase === "reading";
-  const expired = !reading && writingLeft <= 0;
+    let start = Number(window.localStorage.getItem(clockKey(attemptId)) ?? "");
+    if (!Number.isFinite(start) || start <= 0) {
+      start = Date.now();
+      try {
+        window.localStorage.setItem(clockKey(attemptId), String(start));
+      } catch {
+        /* blocked storage: the clock still runs for this visit */
+      }
+    }
+    const saved = readDraft<string>(attemptId);
+    if (typeof saved === "string") setTextState(saved);
+    if (writingClock(start, Date.now(), WRITING_T).over) setAway(true);
+    setStartedAtMs(start);
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [attemptId]);
+  const clock = writingClock(startedAtMs ?? nowMs, nowMs, WRITING_T);
+  const readingLeft = clock.readingLeft;
+  const writingLeft = clock.writingLeft;
+  const reading = clock.phase === "reading";
+  const expired = startedAtMs !== null && clock.over;
+  const tooShort = words < MIN_LETTER_WORDS;
+  useEffect(() => {
+    if (!expired || away || autoSent.current) return;
+    autoSent.current = true;
+    void submit({ text: readDraft<string>(attemptId) ?? text }, "auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expired, away]);
+  function startAgain() {
+    clearDraft(attemptId);
+    const start = Date.now();
+    try {
+      window.localStorage.setItem(clockKey(attemptId), String(start));
+    } catch {
+      /* blocked storage */
+    }
+    setTextState("");
+    setStartedAtMs(start);
+    setNowMs(start);
+    setAway(false);
+    autoSent.current = false;
+  }
 
   return (
     <div className="space-y-5">
@@ -749,10 +914,16 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
           {mmss(TIMING.writingWritingSeconds)} to write.
         </p>
       )}
-      {expired && (
+      {expired && away && (
+        <AwayChoice busy={submitting} onSubmitWhatIHad={() => void submit({ text }, "chosen")} onStartAgain={startAgain} />
+      )}
+      {expired && !away && (
         <p className="rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-3 text-sm font-semibold text-almi-ink">
           {TIME_UP_NOTE}
         </p>
+      )}
+      {expired && !away && error && (
+        <AwayChoice busy={submitting} onSubmitWhatIHad={() => void submit({ text }, "chosen")} onStartAgain={startAgain} />
       )}
       {p.caseNotes && (
         <div className="rounded-xl border border-almi-bg-peach bg-almi-paper p-4">
@@ -773,12 +944,17 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
       <p className="text-xs text-almi-text-muted">
         {words} words{p.wordMin ? ` · OET expects ${p.wordMin}–${p.wordMax ?? p.wordMin}` : ""}. You&apos;ll get honest feedback against the six OET writing criteria.
       </p>
+      {!reading && tooShort && (
+        <p data-testid="letter-min-words" className="text-xs text-almi-text-muted">
+          Write at least {MIN_LETTER_WORDS} words (words with a letter or a number) before you submit.
+        </p>
+      )}
       {error && <p className="text-sm font-medium text-almi-coral-deep">{error}</p>}
       <button
         data-testid="submit-letter"
         type="button"
         onClick={() => submit({ text })}
-        disabled={submitting || reading}
+        disabled={submitting || reading || expired || tooShort}
         className={SUBMIT_BTN}
       >
         {submitting ? "Submitting…" : "Submit letter"}

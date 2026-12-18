@@ -25,7 +25,7 @@ import { fractionToEstimate } from "@/lib/oet/scale";
 import { transcribeAudio } from "@/lib/ai/openai";
 import { checkBeforeTranscription, checkBeforeGrading } from "@/lib/oet/substance";
 import { aiFeedbackBlockedByEmail } from "@/lib/billing/email-gate";
-import { isPastDeadline } from "@/lib/oet/deadline";
+import { lateSubmitVerdict } from "@/lib/oet/deadline";
 import { track } from "@/lib/analytics/track";
 
 export const runtime = "nodejs";
@@ -40,19 +40,21 @@ export async function POST(req: Request): Promise<NextResponse> {
   let attemptId = "";
   let responseValue: unknown = {};
   let timeSpent = 0;
+  let afterTime: unknown = undefined; // RR-460: "auto" (the screen at zero) or "chosen" (the learner's "Submit what I had")
   let audio: { file: Blob; durationSeconds: number } | null = null;
 
   if (contentType.includes("multipart/form-data")) {
     const form = await req.formData();
     attemptId = String(form.get("attemptId") ?? "");
     timeSpent = Number(form.get("timeSpentSeconds") ?? 0);
+    afterTime = form.get("afterTime") ?? undefined;
     const f = form.get("audio");
     const dur = Number(form.get("durationSeconds") ?? 0);
     if (f instanceof Blob) {
       audio = { file: f, durationSeconds: Number.isFinite(dur) ? dur : 0 };
     }
   } else {
-    let body: { attemptId?: unknown; response?: unknown; timeSpentSeconds?: unknown };
+    let body: { attemptId?: unknown; response?: unknown; timeSpentSeconds?: unknown; afterTime?: unknown };
     try {
       body = (await req.json()) as typeof body;
     } catch {
@@ -61,6 +63,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     attemptId = typeof body.attemptId === "string" ? body.attemptId : "";
     responseValue = body.response ?? {};
     timeSpent = typeof body.timeSpentSeconds === "number" ? body.timeSpentSeconds : 0;
+    afterTime = body.afterTime;
   }
 
   if (!attemptId) {
@@ -83,13 +86,17 @@ export async function POST(req: Request): Promise<NextResponse> {
   // This is the same deadline the countdown now renders from, checked where it
   // cannot be reloaded away. Attempts created before the column existed carry
   // NULL and are never refused.
-  if (isPastDeadline(attempt.deadlineAt)) {
+  //
+  // RR-460: past the deadline, the screen's own submit at zero ("auto", within a short grace) and the learner's explicit
+  // "Submit what I had" ("chosen") are accepted — the answers already given count. Anything else is refused, so a
+  // section that ran out while the learner was away is never submitted without their choice. Before RR-460 every
+  // late submit was refused, and the screen that had just told the learner "submit to see how you did" was a dead end.
+  if (lateSubmitVerdict(attempt.deadlineAt, afterTime) === "REFUSE") {
     return NextResponse.json(
       {
         ok: false,
         error:
-          "Time is up for this exercise, so it can't be marked. Nothing has been " +
-          "used up — start it again when you're ready.",
+          "Time ran out for this section while you were away. Choose: submit what you had, or start this section again.",
         reason: "PAST_DEADLINE",
       },
       { status: 422 },
