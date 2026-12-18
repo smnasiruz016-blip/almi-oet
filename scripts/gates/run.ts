@@ -24,11 +24,11 @@
  *   G2 floor         — >= 15 per task type, and per profession for Writing/Speaking
  *   G3 distribution  — no MCQ part gameable from answer position
  *   G4 structure     — payload shape valid per task type; all 12 professions covered
- *   G5 audio         — every Listening script has pre-rendered audio committed
+ *   G5 audio         — every Listening script has a pre-rendered recording in audio/manifest.json
  *   G6 prep time     — Speaking prepSeconds inside OET's published range
  *   G7 divergence    — the handwritten seed files agree with gen/ BY VALUE
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GEN_ITEMS } from "../seed/gen/index";
 import { ITEMS as HW_LISTENING } from "../seed/listening";
@@ -40,7 +40,7 @@ import {
   formatDivergenceReport,
   type SeedLike,
 } from "../seed/divergence";
-import { AUDIO_DIR, audioFileName, audioKey } from "../../src/lib/oet/audio";
+import { listeningKey } from "../../src/lib/oet/audio";
 
 const FLOOR = 15;
 const PROFS = [
@@ -167,11 +167,11 @@ const fail = (gate: string, msg: string) => failures.push(`${gate}  ${msg}`);
 }
 
 // ── G5 audio ─────────────────────────────────────────────────────────────────
-// A Listening item with no rendered file still plays — it just bills OpenAI on
-// every single play. That is a cost regression that looks like success, so it
-// fails the build rather than waiting to be noticed on an invoice. Fix by
-// running `npm run audio:render` and committing the output.
+// A Listening item with no rendered file is a 503 for the learner: there is no
+// runtime speech. The committed record of what was rendered is
+// audio/manifest.json (RR-472); gate:audio reads it in full.
 {
+  const rendered = (JSON.parse(readFileSync(join(process.cwd(), "audio", "manifest.json"), "utf8")) as { files: Record<string, unknown> }).files;
   for (const it of items) {
     if (!it.taskType.startsWith("LISTENING")) continue;
     const payload = it.payload as { audioScript?: string; speakers?: { role: string; voice: string }[] };
@@ -179,9 +179,8 @@ const fail = (gate: string, msg: string) => failures.push(`${gate}  ${msg}`);
       fail("G5", `${it.taskType} "${it.title}" has no audioScript`);
       continue;
     }
-    const file = join(process.cwd(), AUDIO_DIR, audioFileName(audioKey(payload as { audioScript: string; speakers?: { role: string; voice: string }[] })));
-    if (!existsSync(file)) {
-      fail("G5", `"${it.title}" has no pre-rendered audio — run npm run audio:render`);
+    if (!rendered[listeningKey(payload as { audioScript: string; speakers?: { role: string; voice: string }[] }, it.taskType)]) {
+      fail("G5", `"${it.title}" has no pre-rendered audio — see scripts/audio/`);
     }
   }
 }

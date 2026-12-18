@@ -9,10 +9,13 @@
 // The server passes a SANITIZED payload (answer keys + audio scripts stripped).
 // Objective answers post as { answers: { [questionId]: value } }.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { words as countWords } from "@/lib/oet/words";
 import { useRouter } from "next/navigation";
 import type { OetTaskType } from "@prisma/client";
+import { LETTER_TYPE_LABEL, type LetterType } from "@/lib/oet/types";
+import { PatientVoice } from "@/components/oet/PatientVoice";
+import type { PatientCue } from "@/lib/oet/patient-cue";
 import { TIMING } from "@/lib/oet/exam-shape";
 import { CLOCK_COPY, secondsRemaining, writingClock, type AfterTime } from "@/lib/oet/deadline";
 import { MIN_LETTER_WORDS } from "@/lib/oet/substance";
@@ -878,7 +881,8 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
     setTextState(v);
     writeDraft(attemptId, v);
   };
-  const p = payload as { caseNotes?: string; recipient?: string; taskInstruction?: string; wordMin?: number; wordMax?: number };
+  const p = payload as { caseNotes?: string; recipient?: string; taskInstruction?: string; letterType?: LetterType; wordMin?: number; wordMax?: number };
+  const letterLabel = p.letterType ? LETTER_TYPE_LABEL[p.letterType] : undefined;
   // 🔴 THE NUMBER THE LEARNER WATCHES WHILE THEY WRITE. It must be the same
   // number the grader uses, or the counter on screen argues with the mark. It
   // used to split on whitespace and count a bare dash as a word.
@@ -945,6 +949,11 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
 
   return (
     <div className="space-y-5">
+      {letterLabel && (
+        <p data-testid="letter-type" className="text-xs font-bold uppercase tracking-wider text-almi-accent-deep">
+          {letterLabel}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-almi-text">{prompt}</p>
         {reading ? (
@@ -1054,11 +1063,13 @@ function SpeakingComposer({
   prompt,
   payload,
   allowSkipPreparation,
+  patientCues = [],
 }: {
   attemptId: string;
   prompt: string;
   payload: unknown;
   allowSkipPreparation?: boolean;
+  patientCues?: PatientCue[];
 }) {
   const router = useRouter();
   // 🔴 `prepSeconds` IS READ HERE. It was not, until 2026-08-31.
@@ -1119,6 +1130,14 @@ function SpeakingComposer({
   const [showType, setShowType] = useState(false);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
+  // 🔴 RR-472: the recorder PAUSES while the patient speaks. Otherwise the phone's own speaker is recorded, transcribed as the
+  // candidate's words, and marked. The clock keeps running: in the real test the five minutes cover both speakers.
+  const patientSpeaks = useCallback((speaking: boolean) => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    if (speaking && rec.state === "recording") rec.pause();
+    if (!speaking && rec.state === "paused") rec.resume();
+  }, []);
   const chunksRef = useRef<Blob[]>([]);
   const blobRef = useRef<Blob | null>(null);
   const durationRef = useRef(0);
@@ -1235,6 +1254,9 @@ function SpeakingComposer({
       )}
 
       <p className="text-xs text-almi-text-muted">
+        {patientCues.length > 0
+          ? "You start the conversation. After you speak, press the button to hear the patient's reply. "
+          : ""}
         Speak your part of the consultation aloud (up to {Math.round(cap / 60)} min). We transcribe
         what you say and grade the words only — never your accent or audio.
       </p>
@@ -1286,6 +1308,9 @@ function SpeakingComposer({
               )}
             </div>
           )}
+          {phase === "recording" && patientCues.length > 0 && (
+            <div className="mb-4"><PatientVoice attemptId={attemptId} cues={patientCues} onSpeaking={patientSpeaks} /></div>
+          )}
           {phase === "recording" && (
             <div className="flex items-center gap-3">
               <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-almi-coral" aria-hidden />
@@ -1315,6 +1340,9 @@ function SpeakingComposer({
 
       {showType && (
         <div className="space-y-3">
+          {patientCues.length > 0 && (
+            <div className="rounded-xl border border-almi-teal/30 bg-almi-teal/5 px-4 py-4"><PatientVoice attemptId={attemptId} cues={patientCues} /></div>
+          )}
           <textarea
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
@@ -1352,6 +1380,7 @@ export function OetComposer({
   allowSkipPreparation,
   listeningOnePass,
   listeningPlayed,
+  patientCues,
   deadlineAt,
 }: {
   attemptId: string;
@@ -1371,6 +1400,8 @@ export function OetComposer({
    *  Callers must not compute this themselves — pass
    *  listeningAudioPolicy(session).onePass from src/lib/oet/audio-policy.ts. */
   listeningOnePass?: boolean;
+  /** Speaking only (RR-472): one entry per reply of the patient. Empty = this card has no recorded patient. */
+  patientCues?: PatientCue[];
   /** Listening only (RR-345, D1): the server already handed out this one-pass recording (OetAttempt.audioPlayedAt). */
   listeningPlayed?: boolean;
 }) {
@@ -1384,6 +1415,7 @@ export function OetComposer({
         prompt={prompt}
         payload={payload}
         allowSkipPreparation={allowSkipPreparation}
+        patientCues={patientCues}
       />
     );
   }

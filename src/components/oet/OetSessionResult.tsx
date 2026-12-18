@@ -112,7 +112,7 @@ export function OetSessionResult({
             .map((a) => (
               <div key={a.id} data-mock-model className="space-y-2">
                 <p className="text-sm font-semibold text-almi-ink">{a.item.title}</p>
-                <ModelAnswer item={a.item} />
+                <ModelAnswer item={a.item} attemptId={a.id} />
               </div>
             ))}
         </section>

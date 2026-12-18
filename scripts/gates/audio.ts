@@ -1,467 +1,201 @@
 /**
- * LISTENING AUDIO GATE — `npm run gate:audio` (exit 1 on any breach).
+ * AUDIO GATE — `npm run gate:audio` (exit 1 on any breach). `--red=all` injects each fault and needs the gate to catch it.
  *
- * WHAT G5 ALREADY DID, AND WHY IT WAS NOT ENOUGH.
+ * RR-472 (19 Dec 2026): the files no longer sit in this repo. They are Edge neural voices rendered offline and stored in a
+ * private Blob store, and audio/manifest.json is the committed record of every one of them: its content key, its seconds,
+ * its share of silent frames, its sha256. The manifest is written by opening each rendered file (scripts/audio/plan.mts),
+ * and scripts/audio/verify-store.mts proves the store holds exactly those bytes. So this gate needs no network, and it
+ * still reads what production consumes: the key is computed from the content by the same functions the routes call.
  *
- * G5 in scripts/gates/run.ts asserts `existsSync(file)` for every Listening
- * item. It has been green throughout — and on 2026-09-01 a learner opened a live
- * Part A item, the player ran through to "Played", and no voice came out. A file
- * that exists is not audio. A zero-byte file exists. A truncated file exists. A
- * file of digital silence exists, and it plays perfectly: it ends, it fires
- * `onended`, the button says "Played", and the learner has lost the item.
- *
- * So this gate opens every file and reads what is inside it:
- *
- *   A1  every Listening item resolves to a file (the same check G5 makes)
- *   A2  the file parses as MP3 and contains real frames
+ *   A1  every Listening item, every patient line and every model role-play has its rendered file
+ *   A2  nothing in the manifest is orphaned: a file no item asks for is stale
  *   A3  the encoding is the one the key promises
- *   A4  the audio is long enough to be a consultation, not a click
- *   A5  the audio is not silence
- *   A6  no segment SPEAKS a speaker label
- *   A7  the audio LASTS as long as the exam's own audio lasts (mean, and no wild item)
+ *   A4  no file is a click, and none is silence (1 Sep 2026: a silent file played, ended, and cost a learner the item)
+ *   A5  every voice is on Edge's list. Edge does not refuse a retired name: it answers in another voice
+ *   A6  nothing SPEAKS a speaker label (3 Sep 2026: 22 live items began by reading "Manager:" aloud)
+ *   A7  the audio lasts as long as the exam's own audio lasts
+ *   A8  Listening is heard in Australian, British AND American voices, and two speakers never share a voice
+ *   A9  no Piper and no runtime text-to-speech anywhere in the product or the audio scripts
+ *   A10 no recording sits in the repo again: 141 MB once shipped inside the function, against a 250 MB limit
  *
- * ── 🔴 A7 · WHY A SEVENTH CHECK WAS ADDED ON 9 SEPTEMBER 2026 ──────────────
- *
- * NOTHING HERE MEASURED A DURATION AGAINST A TARGET. A4 asks only whether a file
- * is longer than three seconds. So an item could be FORTY PER CENT too short and
- * pass A1-A6 without a mark against it — which is exactly what happened: measured
- * on 9 September, the renderer was speaking at 210.9 words per minute and every
- * one of the 194 items came out far shorter than the exam's own audio, while
- * every word law was met and every gate ran green for five weeks.
- *
- * The word laws were not the defect and did not change. The render speed did —
- * see AUDIO_LENGTH_SCALE in src/lib/oet/audio.ts. This check is what stops the
- * same thing being invisible next time: a band per part, in SECONDS.
- *
- * ── 🔴 WHY A7 HAS TWO LIMBS AND NOT ONE ────────────────────────────────────
- *
- * The obvious rule — every item inside its band — is WRONG, and it was written
- * that way first. The bands come from ONE sample paper: two observations for
- * Part A, six for Part B, two for Part C. Two observations cannot bind thirty-
- * four items. Applied literally at the first render speed it flagged 115 of 194
- * items, and those were not 115 defects; they were a spread being measured
- * against a sample too small to describe it.
- *
- * So the gate asserts the two things the evidence actually supports:
- *
- *   (a) the MEAN duration per task type sits inside the band. The mean is the
- *       claim a sample of two can carry, and it is the claim being made.
- *   (b) no SINGLE item is outside the band edges by more than a quarter
- *       (floor x0.75, ceiling x1.25). This catches the catastrophic case — an
- *       eight-second Part C — without pretending two observations define the
- *       legitimate spread of thirty-four.
- *
- * A gate that goes in red is a gate somebody switches off. Both limbs were
- * driven red on purpose before either was trusted — see the PR.
- *
- * 🔴 AND THE SAME SMALL SAMPLE THAT SHAPED THE LIMBS RESHAPED THE BAND ITSELF ON
- * 10 SEPTEMBER 2026. The band was the sample's min and max; it is now the
- * sample's MEAN ±15%, because a min and a max taken from two observations
- * tighten as the sample shrinks and had left limb (a) one tenth of a second from
- * red on Part C. The reasoning, the numbers and what it cost are on
- * DURATION_BAND below. Limb (b)'s rule did not change.
- *
- * ⚠️ THE BANDS ARE DURATIONS AND NOTHING ELSE. They were measured from a real
- * sample paper's audio by timing it; no wording, phrasing, question, script or
- * transcript of it was read, stored, quoted or reproduced anywhere in this repo,
- * and none is needed for this check to work. A count is not content.
- *
- * ── A6 · WHY A SIXTH CHECK WAS ADDED ON 3 SEPTEMBER 2026 ────────────────────
- *
- * A1-A5 open the file and ask whether it is real audio. None of them asks what
- * the audio SAYS. On 3 September, measuring the 103 new Listening items through
- * `segmentsFor` — the renderer's own function, rather than through
- * `splitDialogue` — showed that a SINGLE-SPEAKER script fell to a fallback that
- * spoke the whole script, label and all. Twenty-two live items already begin by
- * reading "Manager:", "Doctor:", "Nurse A:" or "Speaker:" out loud, and three of
- * the new extracts would have joined them.
- *
- * A6 reads the segments the renderer will speak and fails if one starts with a
- * label. It runs through `segmentsFor`, so it is checking the real path and not
- * a description of it — remove `stripLeadingLabel` from that function and this
- * check goes red, which is how it was proved.
- *
- * ── HOW "NOT SILENCE" IS MEASURED WITHOUT A DECODER ─────────────────────────
- *
- * There is no ffmpeg on the build machine and adding one to CI to decode 36
- * minutes of audio on every push is not worth it. But full decoding is not
- * needed to tell speech from silence.
- *
- * These are CBR files: a silent frame occupies exactly as many bytes as a loud
- * one, and the encoder fills it with zeros. So the share of frames whose main
- * data is almost entirely zero bytes separates the two cleanly.
- *
- * THE THRESHOLD WAS MEASURED, NOT INVENTED. Across all 75 shipped files on
- * 2026-09-01, the share of near-all-zero frames was 0.0000 — every file, without
- * exception. The limit below is 0.50, which is not a tuned value but a vast
- * margin: a file would have to be half digital silence before it tripped. A
- * fully silent file scores 1.0. Verified by sabotage in both directions.
- *
- * ⚠️ WHAT THIS GATE STILL DOES NOT PROVE. It reads the bytes in this repo. It
- * says nothing about what the deployed route serves, and nothing about whether a
- * browser can decode it. Those are different failures and they need different
- * evidence — see the PR.
+ * ── A7 · the bands are durations and nothing else ───────────────────────────
+ * Timed from one sitting of a real sample paper (Part A n=2, Part B n=6, Part C n=2), widened to the sample's MEAN ±15%,
+ * because a min and a max taken from two observations tighten as the sample shrinks. No wording of it was read or kept.
+ * Two limbs: (a) the MEAN per part sits inside the band, the claim a sample of two can carry; (b) no SINGLE item lies
+ * outside the band's edges by more than a quarter. Every item inside its band would be measuring our spread against a
+ * sample too small to describe it. The lever is LISTENING_RATE in src/lib/oet/audio.ts, never the script.
  */
-import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GEN_ITEMS } from "../seed/gen/index";
-import { AUDIO_DIR, audioFileName, audioKey, segmentsFor } from "../../src/lib/oet/audio";
+import { allClips, type Clip } from "../audio/clips";
+import { clipKey } from "../../src/lib/oet/audio";
+import { accentOf, EDGE_VOICES } from "../../src/lib/oet/edge-voices";
 
-// ── Hand-typed expectations. Never read from src/lib/oet/audio.ts, so a change
-// there cannot quietly redefine what "correct" means. If a deliberate re-encode
-// happens, these move by hand, in the same edit, or the gate goes red. ────────
-const EXPECT_MPEG = "MPEG2"; // 22050 Hz is below MPEG1's range, so Layer III here is MPEG2
-const EXPECT_LAYER = "III";
-const EXPECT_RATE_HZ = 22050;
-const EXPECT_KBPS = 40; // 48 → 40 on 31 Oct 2026, a deliberate re-encode for the function budget (see src/lib/oet/audio.ts)
-const EXPECT_MODE = "mono";
-const MIN_BYTES = 2048;
-const MIN_SECONDS = 3.0; // no real consultation is under three seconds
-
-/**
- * A7 · how long each part's audio must last, in SECONDS. Hand-typed here like
- * every other expectation in this file, and deliberately not derived from the
- * word laws: words are what we author, seconds are what a candidate sits
- * through, and the whole point of this check is that the second one was never
- * measured. Range per part, low and high inclusive.
- *
- * 🔴 THESE ARE THE SAMPLE'S MEAN ±15%. THEY WERE ITS MIN AND MAX UNTIL
- * 10 SEPTEMBER 2026, AND THAT WAS A MISTAKE IN THE SPECIFICATION, NOT IN ANY
- * ITEM.
- *
- * The whole band rests on ONE sitting of a real paper, and the observations
- * behind each part are: Part A n=2, Part B n=6, Part C n=2.
- *
- * A min and a max drawn from TWO observations is not a range — it is two points
- * with a line drawn between them, and it gets NARROWER the fewer times you look.
- * Using it as a ceiling asserts something the sample cannot support: that no
- * legitimate item lasts longer than the longer of the two we happened to time.
- * The mean is the claim two observations CAN carry, and ±15% is a stated
- * tolerance around it rather than an accident of which two were sampled.
- *
- * WHAT IT COST, MEASURED 10 SEPTEMBER 2026. Under the old min-max the Part C
- * ceiling was 308s and our own mean was 307.9s. ONE TENTH OF A SECOND. Nothing
- * was wrong with the audio; the next lawful Part C item added would have pushed
- * the mean over and turned the gate red for a reason no author could act on. A
- * gate that goes red for nothing is a gate somebody switches off, and it would
- * have taken A7's real limbs down with it.
- *
- *   part    sample mean   band (mean ±15%)   our mean, 10 Sep   clearance
- *   A       241s          205 - 277          240.0s  (n=34)     35.0s
- *   B        63s           54 -  72           57.0s  (n=123)     3.0s
- *   C       291s          247 - 335          307.9s  (n=37)     27.1s
- *
- * The worst clearance in the file goes from 0.1s to 3.0s, and it moves from Part
- * C's ceiling to PART B'S FLOOR — our Part B audio runs about a tenth under the
- * sample's mean, so that is the one to watch next. It is 3.0s of room, not 30;
- * stated here so nobody reads this change as having made A7 comfortable.
- *
- * ⚠️ LIMB (b)'s EDGES MOVE WITH THESE NUMBERS. Its rule is untouched — still
- * ±25% outside the band edges — but it multiplies these values, so changing them
- * changes what it allows. Measured on all 194 files before this edit landed:
- * Part A spans 195.4-272.4s (limb (b) allows 153.8-346.3), Part B 44.2-70.8s
- * (allows 40.5-90.0), Part C 256.8-344.2s (allows 185.3-418.8). Every item is
- * inside, with Part B's floor the tightest at 3.7s. Part B's allowed window
- * narrowed on both sides in this edit; that was checked against every file, not
- * assumed.
- *
- * ⚠️ Seconds and nothing else. The only thing taken from that paper is how long
- * its audio ran — see the note above the limbs.
- */
+// Hand-typed expectations, never read from src/lib/oet/audio.ts, so a change there cannot redefine "correct".
+const EXPECT_FORMAT = "mp3-24khz-48kbps-mono";
+const BYTES_PER_SECOND = 6000; // 48 kbit/s, constant
+const EXPECT_COUNT = { listening: 204, patient: 4862, model: 480 };
 const DURATION_BAND: Record<string, [number, number]> = {
   LISTENING_PART_A: [205, 277],
   LISTENING_PART_B: [54, 72],
   LISTENING_PART_C: [247, 335],
 };
+const OUTLIER = 0.25;
+const MIN_SECONDS = { listening: 30, patient: 0.5, model: 120 };
+const MAX_QUIET_SHARE = 0.5;
+const MIN_ACCENT_SHARE = 0.2; // of the Listening items, for each of the three main accents
+const MAIN_ACCENTS = ["en-AU", "en-GB", "en-US"];
 
-/** Limb (b)'s tolerance: how far one item may fall outside the band edges before
- *  it is a defect rather than a spread. A quarter, because the bands rest on two
- *  to six observations and a tighter rule would be measuring our variance
- *  against their sample size. */
-const OUTLIER_TOLERANCE = 0.25;
-const MAX_QUIET_SHARE = 0.5; // measured 0.0000 on every shipped file
-const MAX_JUNK_BYTES = 256; // measured 0 on every shipped file
-const QUIET_FRAME_ZERO_RATIO = 0.95;
+type Entry = { kind: string; bytes: number; seconds: number; sha256: string; quiet: number };
+type Item = { taskType: string; title: string; payload: { audioScript?: string; speakers?: { role: string; voice: string }[] } };
+type World = { clips: Clip[]; format: string; files: Record<string, Entry>; items: Item[]; sources: { path: string; text: string }[]; repoMp3: string[] };
 
-const MPEG2_LAYER3_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
-const MPEG1_LAYER3_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
-const SAMPLE_RATES: Record<number, number[]> = {
-  3: [44100, 48000, 32000], // MPEG1
-  2: [22050, 24000, 16000], // MPEG2
-  0: [11025, 12000, 8000], // MPEG2.5
-};
-const CHANNEL_MODES = ["stereo", "joint", "dual", "mono"];
+const LABEL = /^\s*([^\s:][^:\n]{0,39}):\s/;
+const isLabel = (s: string | undefined) => Boolean(s && s.trim().split(/\s+/).length <= 4 && !/[.!?,;]/.test(s));
 
-type Probe = {
-  bytes: number;
-  frames: number;
-  seconds: number;
-  quietShare: number;
-  junkBytes: number;
-  mpeg: string;
-  layer: string;
-  rateHz: number;
-  kbps: number;
-  mode: string;
-};
+function check(w: World, log = false): string[] {
+  const bad: string[] = [];
+  const asked = new Set<string>();
+  const seconds: Record<string, number[]> = {};
+  const accents: Record<string, number> = {};
+  let listening = 0;
 
-/** Walk MP3 frame headers. No decoding, no dependency. */
-function probeMp3(buf: Buffer): Probe {
-  let i = 0;
-  // Skip an ID3v2 tag if present (syncsafe size).
-  if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    i = 10 + (((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f));
+  for (const [kind, n] of Object.entries(EXPECT_COUNT)) {
+    const got = w.clips.filter((c) => c.kind === kind).length;
+    if (got < n) bad.push(`A1 ${got} ${kind} clip(s) asked for, expected at least ${n}`);
   }
-  let frames = 0;
-  let samples = 0;
-  let junk = 0;
-  let quiet = 0;
-  let first: { mpeg: string; kbps: number; rateHz: number; mode: string } | null = null;
+  if (w.format !== EXPECT_FORMAT) bad.push(`A3 the manifest says ${w.format}, expected ${EXPECT_FORMAT}`);
 
-  while (i + 4 <= buf.length) {
-    if (buf[i] !== 0xff || (buf[i + 1] & 0xe0) !== 0xe0) {
-      i++;
-      junk++;
+  for (const c of w.clips) {
+    const key = clipKey(c.segments);
+    asked.add(key);
+    for (const s of c.segments) {
+      if (!EDGE_VOICES.has(s.voice)) bad.push(`A5 ${c.label}: ${s.voice} is not on Edge's list`);
+      const said = s.text.match(LABEL)?.[1];
+      if (c.kind === "listening" && isLabel(said)) bad.push(`A6 ${c.label} SPEAKS the label "${said}:"`);
+    }
+    if (c.kind === "listening") {
+      listening++;
+      for (const a of new Set(c.segments.map((s) => accentOf(s.voice)))) accents[a] = (accents[a] ?? 0) + 1;
+    }
+    const f = w.files[key];
+    if (!f) {
+      bad.push(`A1 ${c.label} (${c.kind}) has no rendered file ${key} — its words or voice changed after the render. Run audio:plan, audio:render, audio:manifest and the upload`);
       continue;
     }
-    const verBits = (buf[i + 1] >> 3) & 0x03; // 3=MPEG1, 2=MPEG2, 0=MPEG2.5, 1=reserved
-    const layerBits = (buf[i + 1] >> 1) & 0x03; // 1 = Layer III
-    const brIdx = (buf[i + 2] >> 4) & 0x0f;
-    const srIdx = (buf[i + 2] >> 2) & 0x03;
-    const padding = (buf[i + 2] >> 1) & 0x01;
-    const modeBits = (buf[i + 3] >> 6) & 0x03;
-
-    if (layerBits !== 1 || srIdx === 3 || brIdx === 0 || brIdx === 15 || verBits === 1) {
-      i++;
-      junk++;
-      continue;
-    }
-    const isMpeg1 = verBits === 3;
-    const kbps = (isMpeg1 ? MPEG1_LAYER3_BITRATES : MPEG2_LAYER3_BITRATES)[brIdx];
-    const rateHz = SAMPLE_RATES[verBits][srIdx];
-    if (!kbps || !rateHz) {
-      i++;
-      junk++;
-      continue;
-    }
-    const samplesPerFrame = isMpeg1 ? 1152 : 576;
-    const frameLen = Math.floor(((samplesPerFrame / 8) * kbps * 1000) / rateHz) + padding;
-    if (frameLen <= 4) {
-      i++;
-      junk++;
-      continue;
-    }
-    if (!first) {
-      first = {
-        mpeg: isMpeg1 ? "MPEG1" : verBits === 2 ? "MPEG2" : "MPEG2.5",
-        kbps,
-        rateHz,
-        mode: CHANNEL_MODES[modeBits],
-      };
-    }
-    const body = buf.subarray(i + 4, Math.min(i + frameLen, buf.length));
-    if (body.length > 0) {
-      let zeros = 0;
-      for (const b of body) if (b === 0) zeros++;
-      if (zeros / body.length >= QUIET_FRAME_ZERO_RATIO) quiet++;
-    }
-    frames++;
-    samples += samplesPerFrame;
-    i += frameLen;
-  }
-
-  return {
-    bytes: buf.length,
-    frames,
-    seconds: first ? Number((samples / first.rateHz).toFixed(2)) : 0,
-    quietShare: frames ? quiet / frames : 1,
-    junkBytes: junk,
-    mpeg: first?.mpeg ?? "(none)",
-    layer: first ? "III" : "(none)",
-    rateHz: first?.rateHz ?? 0,
-    kbps: first?.kbps ?? 0,
-    mode: first?.mode ?? "(none)",
-  };
-}
-
-type Item = {
-  taskType: string;
-  title: string;
-  payload: { audioScript?: string; speakers?: { role: string; voice: string }[] };
-};
-
-const failures: string[] = [];
-const fail = (gate: string, msg: string) => failures.push(`${gate}  ${msg}`);
-
-const listening = (GEN_ITEMS as unknown as Item[]).filter((i) => i.taskType.startsWith("LISTENING"));
-
-// A gate over an empty population passes vacuously. Say so instead.
-if (listening.length === 0) {
-  fail("A1", "no LISTENING items in GEN_ITEMS — this gate would pass over nothing");
-}
-
-const claimed = new Set<string>();
-let totalSeconds = 0;
-let checked = 0;
-/** Every item's duration, by task type, for A7(a)'s mean. */
-const seenSeconds = new Map<string, number[]>();
-
-for (const it of listening) {
-  const label = `[${it.taskType}] ${it.title}`;
-  if (!it.payload.audioScript) {
-    fail("A1", `${label} has no audioScript`);
-    continue;
-  }
-  // ── A6 · what the renderer will SAY, not just what is on disk ──────────────
-  // A leading "Role:" at the start of a segment is a label being read aloud.
-  // The bound is the same one stripLeadingLabel uses: at most four words and
-  // forty characters before the colon, so an ordinary mid-sentence colon is not
-  // mistaken for a label.
-  for (const seg of segmentsFor(it.payload as { audioScript: string; speakers?: { role: string; voice: string }[] })) {
-    const spoken = seg.text.match(/^\s*([^\s:][^:\n]{0,39}):\s/)?.[1];
-    if (spoken && spoken.trim().split(/\s+/).length <= 4 && !/[.!?,;]/.test(spoken)) {
-      fail("A6", `${label} — a segment SPEAKS the label "${spoken}:" before the extract starts`);
+    if (Math.abs(f.bytes / BYTES_PER_SECOND - f.seconds) > 0.05) bad.push(`A3 ${c.label}: ${f.bytes} bytes is not ${f.seconds}s at 48 kbps`);
+    if (f.seconds < MIN_SECONDS[c.kind]) bad.push(`A4 ${c.label}: only ${f.seconds}s of audio`);
+    if (f.quiet > MAX_QUIET_SHARE) bad.push(`A4 ${c.label}: ${(f.quiet * 100).toFixed(0)}% silent frames`);
+    if (c.kind === "listening") {
+      const band = DURATION_BAND[c.taskType!];
+      if (!band) bad.push(`A7 ${c.label}: no duration band for ${c.taskType}`);
+      else {
+        (seconds[c.taskType!] ??= []).push(f.seconds);
+        if (f.seconds < band[0] * (1 - OUTLIER) || f.seconds > band[1] * (1 + OUTLIER)) bad.push(`A7 ${c.label} lasts ${f.seconds.toFixed(1)}s, more than a quarter outside ${band[0]}-${band[1]}s`);
+      }
     }
   }
+  const orphans = Object.keys(w.files).filter((k) => !asked.has(k));
+  if (orphans.length) bad.push(`A2 ${orphans.length} file(s) in the manifest belong to no item, e.g. ${orphans[0]}`);
 
-  // ── A6b (RR-345, GAP-056) · a TURN label INSIDE a segment ──────────────────
-  // A6 reads only the start of each segment. Three mock interviews declared "Lena Fischer" while the script
-  // labelled "Lena:", so splitDialogue found only "Interviewer:" — the whole interview went to one voice and
-  // "Lena:" was read aloud eleven times, every segment starting cleanly. A name that labels two or more turns
-  // (after a sentence end or at the start) and is not a declared speaker is that defect.
-  {
-    const p = it.payload as { audioScript: string; speakers?: { role: string; voice: string }[] };
-    const roles = new Set((p.speakers ?? []).map((s) => s.role.toLowerCase()));
+  for (const [part, [lo, hi]] of Object.entries(DURATION_BAND)) {
+    const xs = seconds[part] ?? [];
+    const mean = xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+    if (log) console.log(`  A7  ${part.padEnd(17)} n=${String(xs.length).padStart(3)}  mean ${mean.toFixed(1)}s  band ${lo}-${hi}s`);
+    if (!(mean >= lo && mean <= hi)) bad.push(`A7 ${part}: mean ${mean.toFixed(1)}s over ${xs.length} item(s), band ${lo}-${hi}s`);
+  }
+  for (const a of MAIN_ACCENTS) {
+    const share = (accents[a] ?? 0) / (listening || 1);
+    if (log) console.log(`  A8  ${a} is heard in ${accents[a] ?? 0} of ${listening} Listening items (${(share * 100).toFixed(0)}%)`);
+    if (share < MIN_ACCENT_SHARE) bad.push(`A8 ${a} is heard in ${(share * 100).toFixed(0)}% of Listening items, floor ${MIN_ACCENT_SHARE * 100}%`);
+  }
+
+  // A6b (GAP-056): a name that labels two or more turns and is not a declared speaker is read aloud in another voice.
+  for (const i of w.items.filter((x) => x.taskType.startsWith("LISTENING"))) {
+    const speakers = i.payload.speakers ?? [];
+    const roles = new Set(speakers.map((s) => s.role.toLowerCase()));
     const turns = new Map<string, number>();
-    for (const m of String(p.audioScript ?? "").matchAll(/(?:^|[.!?…"”]\s+)([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?):\s/g)) turns.set(m[1], (turns.get(m[1]) ?? 0) + 1);
-    if ((p.speakers ?? []).length >= 2) for (const [name, n] of turns) {
-      if (n >= 2 && !roles.has(name.toLowerCase())) fail("A6", `${label} — "${name}:" labels ${n} turns but is not a declared speaker, so its turns are spoken in another voice with the label read aloud`);
+    for (const m of String(i.payload.audioScript ?? "").matchAll(/(?:^|[.!?…"”]\s+)([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?):\s/g)) turns.set(m[1], (turns.get(m[1]) ?? 0) + 1);
+    if (speakers.length >= 2) for (const [name, n] of turns) if (n >= 2 && !roles.has(name.toLowerCase())) bad.push(`A6 ${i.title}: "${name}:" labels ${n} turns but is not a declared speaker`);
+    const c = w.clips.find((x) => x.kind === "listening" && x.label === i.title);
+    if (speakers.length >= 2 && c && new Set(c.segments.map((s) => s.voice)).size < new Set(speakers.map((s) => s.voice)).size) bad.push(`A8 ${i.title}: two speakers share one voice`);
+  }
+
+  for (const f of w.sources) {
+    const code = f.text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)(\/\/|#).*$/gm, "");
+    if (/piper/i.test(code)) bad.push(`A9 ${f.path} still uses Piper`);
+    if (f.path.startsWith("src/") && /audio\/speech|tts-1|speechSynthesis|edge[-_]tts/i.test(code)) bad.push(`A9 ${f.path} synthesises speech at runtime`);
+  }
+  if (w.repoMp3.length) bad.push(`A10 ${w.repoMp3.length} recording(s) in the repo, e.g. ${w.repoMp3[0]}: they belong in the Blob store`);
+  return bad;
+}
+
+const mp3Under = (d: string): string[] => (existsSync(d) ? (readdirSync(d, { recursive: true }) as string[]).filter((f) => f.endsWith(".mp3")).map((f) => `${d}/${f}`) : []);
+
+function sourcesUnder(dirs: string[]): World["sources"] {
+  const out: World["sources"] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (/\.(ts|tsx|mts|mjs|py)$/.test(e.name)) out.push({ path: p, text: readFileSync(p, "utf8") });
     }
-  }
-
-  const key = audioKey(it.payload as { audioScript: string; speakers?: { role: string; voice: string }[] });
-  claimed.add(key);
-  const path = join(process.cwd(), AUDIO_DIR, audioFileName(key));
-
-  if (!existsSync(path)) {
-    fail(
-      "A1",
-      `${label} resolves to ${key}.mp3 which does NOT exist — the script was edited after the ` +
-        "render, so every play falls back to paid TTS. Run npm run audio:render and commit.",
-    );
-    continue;
-  }
-
-  const size = statSync(path).size;
-  if (size < MIN_BYTES) {
-    fail("A2", `${label} → ${key}.mp3 is ${size} bytes, floor is ${MIN_BYTES}`);
-    continue;
-  }
-
-  const p = probeMp3(readFileSync(path));
-  checked++;
-  totalSeconds += p.seconds;
-
-  if (p.frames === 0) {
-    fail("A2", `${label} → ${key}.mp3 contains NO decodable MP3 frames (${p.bytes} bytes of something else)`);
-    continue;
-  }
-  if (p.junkBytes > MAX_JUNK_BYTES) {
-    fail("A2", `${label} → ${key}.mp3 has ${p.junkBytes} unparseable bytes between frames (limit ${MAX_JUNK_BYTES}) — truncated or corrupt`);
-  }
-  if (p.mpeg !== EXPECT_MPEG || p.layer !== EXPECT_LAYER || p.rateHz !== EXPECT_RATE_HZ || p.kbps !== EXPECT_KBPS || p.mode !== EXPECT_MODE) {
-    fail(
-      "A3",
-      `${label} → ${key}.mp3 is ${p.mpeg} Layer ${p.layer} ${p.rateHz}Hz ${p.kbps}kbps ${p.mode}, ` +
-        `expected ${EXPECT_MPEG} Layer ${EXPECT_LAYER} ${EXPECT_RATE_HZ}Hz ${EXPECT_KBPS}kbps ${EXPECT_MODE}`,
-    );
-  }
-  if (p.seconds < MIN_SECONDS) {
-    fail("A4", `${label} → ${key}.mp3 is only ${p.seconds}s of audio (floor ${MIN_SECONDS}s) — truncated`);
-  }
-  // ── A7(b) · no single item wildly outside its band ───────────────────────
-  const band = DURATION_BAND[it.taskType];
-  if (!band) {
-    fail("A7", `${label} — no duration band for ${it.taskType}; a part with no band is a part nobody is measuring`);
-  } else {
-    seenSeconds.set(it.taskType, [...(seenSeconds.get(it.taskType) ?? []), p.seconds]);
-    const floor = band[0] * (1 - OUTLIER_TOLERANCE);
-    const ceiling = band[1] * (1 + OUTLIER_TOLERANCE);
-    if (p.seconds < floor || p.seconds > ceiling) {
-      fail(
-        "A7",
-        `${label} → ${key}.mp3 lasts ${p.seconds.toFixed(1)}s, outside ${band[0]}-${band[1]}s by more ` +
-          `than a quarter (allowed ${floor.toFixed(1)}-${ceiling.toFixed(1)}s). Word count is not the ` +
-          "lever here — check AUDIO_LENGTH_SCALE and re-render (npm run audio:render).",
-      );
-    }
-  }
-  if (p.quietShare > MAX_QUIET_SHARE) {
-    fail(
-      "A5",
-      `${label} → ${key}.mp3 is ${(p.quietShare * 100).toFixed(1)}% SILENT frames (limit ` +
-        `${(MAX_QUIET_SHARE * 100).toFixed(0)}%). It would play to completion and the learner would hear nothing.`,
-    );
-  }
+  };
+  for (const d of dirs) walk(d);
+  return [...out, { path: "package.json", text: readFileSync("package.json", "utf8") }];
 }
 
-// ── A7(a) · the MEAN of each part must sit inside the band ─────────────────
-// Population before the guard: a part with no items measured is a part this
-// check would pass over in silence.
-for (const taskType of Object.keys(DURATION_BAND)) {
-  const xs = seenSeconds.get(taskType) ?? [];
-  if (xs.length === 0) {
-    fail("A7", `${taskType} — no audio was measured, so its mean proves nothing`);
-    continue;
-  }
-  const [lo, hi] = DURATION_BAND[taskType];
-  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
-  const inside = mean >= lo && mean <= hi;
-  console.log(
-    `  A7  ${taskType.padEnd(17)} n=${String(xs.length).padStart(3)}  mean ${mean.toFixed(1)}s  ` +
-      `band ${lo}-${hi}s  ${inside ? "inside" : "OUTSIDE"}`,
-  );
-  if (!inside) {
-    fail(
-      "A7",
-      `${taskType} — mean audio is ${mean.toFixed(1)}s across ${xs.length} item(s); the band is ` +
-        `${lo}-${hi}s. This is a RENDER SPEED question, not a word count one.`,
-    );
-  }
-}
-
-// Informational only. An orphan is wasted space, not a broken lesson — and a
-// script edit already fails A1 above, so failing here too would just double-count
-// the same defect.
-let orphans = 0;
-if (existsSync(join(process.cwd(), AUDIO_DIR))) {
-  for (const f of readdirSync(join(process.cwd(), AUDIO_DIR))) {
-    if (!f.endsWith(".mp3")) continue;
-    if (!claimed.has(f.replace(/\.mp3$/, ""))) orphans++;
-  }
-}
-
-const GATES = [
-  "A1 file present",
-  "A2 real mp3",
-  "A3 encoding",
-  "A4 duration",
-  "A5 not silent",
-  "A6 no label spoken",
-  "A7 duration band",
-];
-console.log(
-  `[gate:audio] ${listening.length} Listening item(s); ${checked} file(s) opened and parsed; ` +
-    `${(totalSeconds / 60).toFixed(1)} min of audio; ${orphans} orphan file(s)`,
-);
-for (const g of GATES) {
-  const hits = failures.filter((f) => f.startsWith(g.slice(0, 2)));
-  console.log(`  ${hits.length === 0 ? "PASS" : "FAIL"}  ${g}${hits.length ? ` (${hits.length})` : ""}`);
-}
-if (failures.length) {
-  console.error(`\n[gate:audio] ${failures.length} breach(es):`);
-  for (const f of failures) console.error(`  ${f}`);
-  console.error("\n[gate:audio] BUILD BLOCKED.");
+const manifestPath = join(process.cwd(), "audio", "manifest.json");
+if (!existsSync(manifestPath)) {
+  console.error("[gate:audio] audio/manifest.json is missing: nothing proves any file was rendered.");
   process.exit(1);
 }
-console.log("[gate:audio] all clear — every Listening item resolves to real, non-silent audio");
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { format: string; files: Record<string, Entry> };
+const real: World = {
+  clips: allClips(),
+  format: manifest.format,
+  files: manifest.files,
+  items: GEN_ITEMS as unknown as Item[],
+  sources: sourcesUnder(["src", "scripts/audio"]),
+  repoMp3: [...mp3Under("audio"), ...mp3Under("public")],
+};
+
+const bad = check(real, true);
+const secs = Object.values(real.files).reduce((a, f) => a + f.seconds, 0);
+console.log(`[gate:audio] ${real.clips.length} clip(s) asked for, ${Object.keys(real.files).length} distinct file(s) recorded, ${(secs / 3600).toFixed(1)} h`);
+if (bad.length) {
+  console.error(`\n[gate:audio] ${bad.length} breach(es):\n  ${bad.slice(0, 40).join("\n  ")}\n[gate:audio] BUILD BLOCKED.`);
+  process.exit(1);
+}
+console.log("[gate:audio] all clear");
+
+if (process.argv.includes("--red=all")) {
+  const first = (k: Clip["kind"]) => real.clips.find((c) => c.kind === k)!;
+  const without = (k: Clip["kind"]) => Object.fromEntries(Object.entries(real.files).filter(([key]) => key !== clipKey(first(k).segments)));
+  const patch = (k: Clip["kind"], e: Partial<Entry>) => ({ ...real.files, [clipKey(first(k).segments)]: { ...real.files[clipKey(first(k).segments)], ...e } });
+  const mapVoices = (fn: (v: string) => string) => real.clips.map((c) => (c.kind === "listening" ? { ...c, segments: c.segments.map((s) => ({ ...s, voice: fn(s.voice) })) } : c));
+  const faults: [string, string, World][] = [
+    ["a Listening file is missing", "A1", { ...real, files: without("listening") }],
+    ["a patient line is missing", "A1", { ...real, files: without("patient") }],
+    ["a model role-play is missing", "A1", { ...real, files: without("model") }],
+    ["a file belongs to nobody", "A2", { ...real, files: { ...real.files, ffffffffffffffffffffffff: Object.values(real.files)[0] } }],
+    ["another encoding", "A3", { ...real, format: "mp3-22khz-40kbps-mono" }],
+    ["a truncated patient line", "A4", { ...real, files: patch("patient", { seconds: 0.1, bytes: 600 }) }],
+    ["a silent recording", "A4", { ...real, files: patch("listening", { quiet: 1 }) }],
+    ["a retired voice", "A5", { ...real, clips: real.clips.map((c, i) => (i ? c : { ...c, segments: [{ ...c.segments[0], voice: "en-GB-SoniaNeural" }] })) }],
+    ["a label read aloud", "A6", { ...real, clips: real.clips.map((c, i) => (i ? c : { ...c, segments: [{ ...c.segments[0], text: "Manager: Good morning." }] })) }],
+    ["a forty-second consultation", "A7", { ...real, files: patch("listening", { seconds: 40, bytes: 240000 }) }],
+    ["only British voices", "A8", { ...real, clips: mapVoices(() => "en-GB-OliverNeural") }],
+    ["Piper comes back", "A9", { ...real, sources: [...real.sources, { path: "scripts/audio/x.py", text: "run('piper --model x')" }] }],
+    ["a recording is committed", "A10", { ...real, repoMp3: ["audio/oet/x.mp3"] }],
+    ["runtime speech comes back", "A9", { ...real, sources: [...real.sources, { path: "src/x.ts", text: "fetch('/v1/audio/speech')" }] }],
+  ];
+  let missed = 0;
+  for (const [name, rule, world] of faults) {
+    const hit = check(world).find((b) => b.startsWith(rule));
+    if (!hit) missed++;
+    console.log(`  ${hit ? "RED as it must be" : "🔴 NOT CAUGHT"}  ${rule} ${name}${hit ? ` → ${hit.slice(0, 110)}` : ""}`);
+  }
+  if (missed) process.exit(1);
+}

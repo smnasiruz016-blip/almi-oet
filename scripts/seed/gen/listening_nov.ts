@@ -1,5 +1,5 @@
 // 10 new Listening items of 1 November 2026: Part A +6 consultations, Part C +4 talks, so Listening reaches 20 full tests
-// (A 40 = 20 x 2, C 40 = 20 x 2). Original scripts; audio rendered offline by scripts/render-audio.mts (Piper).
+// (A 40 = 20 x 2, C 40 = 20 x 2). Original scripts; audio rendered offline by scripts/audio/.
 // New rows reach production through scripts/seed/append.ts (insert-only).
 import { Prisma } from "@prisma/client";
 

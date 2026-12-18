@@ -61,9 +61,9 @@ describe("home-page comparison", () => {
     const h = await html();
     expect(h).toContain("Try free for 48 hours — then $12/month");
     expect(h).toContain("$12/month · try free for 48 hours, no card");
-    expect(h).toContain("Information from each provider&#x27;s public website, checked 31 October 2026.");
+    expect(h).toContain("Information from each provider&#x27;s public website, checked 18 December 2026.");
     expect(h).toContain("Names are trademarks of their owners; AlmiOET is not affiliated with them.");
-    expect(CHECKED_ON).toBe("2026-10-31");
+    expect(CHECKED_ON).toBe("2026-12-18");
   });
 
   it("no guarantee anywhere; only the table box may scroll sideways", async () => {

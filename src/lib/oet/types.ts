@@ -115,7 +115,18 @@ export type ReadingMcqPayload = {
 };
 
 // WRITING — a profession-specific clinical letter built from case notes.
-export type LetterType = "referral" | "transfer" | "discharge" | "advice";
+/** RR-472 · the letter types the bank holds. "update" = a progress letter to the referring clinician; "request" = asking a
+ *  colleague or an organisation for one specific action that is not a referral. */
+export const LETTER_TYPES = ["referral", "transfer", "discharge", "advice", "update", "request"] as const;
+export type LetterType = (typeof LETTER_TYPES)[number];
+export const LETTER_TYPE_LABEL: Record<LetterType, string> = {
+  referral: "Referral letter",
+  transfer: "Transfer letter",
+  discharge: "Discharge letter",
+  advice: "Advice letter",
+  update: "Update letter",
+  request: "Request letter",
+};
 export type WritingLetterPayload = {
   caseNotes: string;
   recipient: string;
@@ -123,6 +134,7 @@ export type WritingLetterPayload = {
   letterType: LetterType;
   wordMin: number; // OET expects 180–200 words
   wordMax: number;
+  criterionNotes?: { criterion: string; note: string }[]; // RR-472: shown after submit, beside the model letter
 };
 export type WritingLetterResponse = { text: string };
 

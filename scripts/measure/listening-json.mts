@@ -57,7 +57,7 @@ if (A.length === 0 || B.length === 0 || C.length === 0) {
  * `segmentsFor` measures the fallback path too — which is how the
  * label-read-aloud defect became visible instead of hiding behind a 0.
  */
-const spoken = (it: Item): string => segmentsFor(it.payload).map((s) => s.text).join(" ");
+const spoken = (it: Item): string => segmentsFor(it.payload, it.taskType).map((s) => s.text).join(" ");
 
 /** A leading label the OLD fallback would have spoken out loud: the script does
  *  not split into two or more turns, and it opens with "Role:". Measured from
@@ -72,7 +72,7 @@ const wouldHaveSpokenLabel = (it: Item): string | null => {
 
 /** A leading label the renderer WILL speak, as the code stands now. */
 const stillSpeaksLabel = (it: Item): string | null => {
-  for (const seg of segmentsFor(it.payload)) {
+  for (const seg of segmentsFor(it.payload, it.taskType)) {
     const label = seg.text.match(/^\s*([^\s:][^:\n]{0,39}):\s/)?.[1];
     if (label && label.trim().split(/\s+/).length <= 4 && !/[.!?,;]/.test(label)) return label;
   }

@@ -40,6 +40,7 @@ export type Payload = {
   passages?: { id?: string; body?: string }[];
   audioScript?: string;
   caseNotes?: string;
+  criterionNotes?: unknown;
   candidateCard?: string;
   prepSeconds?: number;
   speakSeconds?: number;
@@ -192,7 +193,9 @@ export function bankShapeProblems(taskType: string, slug: string, payload: Paylo
     if (n < 280 || n > 850) add(`caseNotes ${n} words, law 280-850`);
     if ((payload.caseNotes ?? "").includes("Non-relevant")) add(`caseNotes contain "Non-relevant"`);
     for (const m of (payload.caseNotes ?? "").matchAll(/\b(20\d{2})\b/g)) {
-      if (Number(m[1]) > 2026) add(`caseNotes name the year ${m[1]}, which is after 2026`);
+      // RR-472: the tasks of December 2026 (they carry criterionNotes) plan reviews and travel into 2027
+      const last = payload.criterionNotes ? 2027 : 2026;
+      if (Number(m[1]) > last) add(`caseNotes name the year ${m[1]}, which is after ${last}`);
     }
   }
 

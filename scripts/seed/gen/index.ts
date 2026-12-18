@@ -31,6 +31,8 @@ import { ITEMS as READING_BC_NOV } from "./reading_bc_nov";
 import { ITEMS as LISTENING_NOV } from "./listening_nov";
 // The 120 speaking cards of 1 November 2026 (10 per profession, to 40 each).
 import { ITEMS as SPEAKING_NOV } from "./speaking_nov";
+// The 48 non-referral Writing tasks of December 2026 (RR-472), model letter and criterion notes included.
+import { ITEMS as WRITING_DEC } from "./writing_dec";
 import { ITEMS as W_NURSING } from "./writing_nursing";
 import { ITEMS as W_MEDICINE } from "./writing_medicine";
 import { ITEMS as W_PHARMACY } from "./writing_pharmacy";
@@ -65,7 +67,7 @@ const withModelLetter = (i: Prisma.OetItemCreateManyInput): Prisma.OetItemCreate
 import { MODEL_SCRIPTS } from "./speaking_model_scripts";
 const withModelScript = (i: Prisma.OetItemCreateManyInput): Prisma.OetItemCreateManyInput =>
   i.slug && MODEL_SCRIPTS[i.slug] ? { ...i, payload: { ...(i.payload as object), modelScript: MODEL_SCRIPTS[i.slug] } as Prisma.InputJsonValue } : i;
-export const GEN_ITEMS: Prisma.OetItemCreateManyInput[] = [
+const ALL_ITEMS: Prisma.OetItemCreateManyInput[] = [
   ...LISTENING_A,
   ...LISTENING_B,
   ...LISTENING_A_SETS,
@@ -106,4 +108,16 @@ export const GEN_ITEMS: Prisma.OetItemCreateManyInput[] = [
   ...S_RADIOGRAPHY.map(withModelScript), // S1–S6
   ...S_SPEECH.map(withModelScript), // S1–S6
   ...S_VET.map(withModelScript), // S1–S6
+  ...WRITING_DEC, // RR-472
 ];
+
+// RR-472 · mock forms 11–20. The tag lives in one list beside the items, not in six generated files; an item that already
+// carries a form is never re-tagged (form is written once — see prisma/schema.prisma).
+import FORMS_11_20 from "../../content/forms-11-20-2026-12-19.json";
+const NEW_FORM = new Map((FORMS_11_20 as { slug: string; form: string }[]).map((r) => [r.slug, r.form]));
+export const GEN_ITEMS: Prisma.OetItemCreateManyInput[] = ALL_ITEMS.map((i) => {
+  const form = i.slug ? NEW_FORM.get(i.slug) : undefined;
+  if (!form) return i;
+  if (i.form) throw new Error(`${i.slug} already carries ${i.form}; ${form} may not replace it`);
+  return { ...i, form };
+});

@@ -399,7 +399,7 @@ const COMPARE_COMPONENT = "src/components/home/CompareSection.tsx";
   else {
     const age = Math.floor((Date.now() - day.getTime()) / 86_400_000);
     if (age < 0) add("C1 checked date", cmp.CHECKED_ON, "not in the future");
-    if (age > cmp.MAX_AGE_DAYS) add("C1 checked date", `${cmp.CHECKED_ON} (${age} days ago)`, `re-checked within ${cmp.MAX_AGE_DAYS} days — run npm run check:comparison, re-read every page, update the cells and CHECKED_ON`);
+    if (age > cmp.MAX_AGE_DAYS) add("C1 checked date", `${cmp.CHECKED_ON} (${age} days ago)`, `re-checked within ${cmp.MAX_AGE_DAYS} days — run npm run check:comparison, re-read every page, update the cells and their read dates`);
   }
   // C2
   const comp = stripComments(readFileSync(COMPARE_COMPONENT, "utf8"));

@@ -22,6 +22,7 @@ import { isSealedSection, sealedSectionNotice } from "@/lib/oet/section-rules";
 import { OetResult } from "@/components/oet/OetResult";
 import { OetSessionResult } from "@/components/oet/OetSessionResult";
 import { ChainNext } from "@/components/oet/ChainNext";
+import { getPatientScript, patientCues } from "@/lib/oet/patient-script";
 import { sanitizePayload } from "@/lib/oet/sanitize-payload"; // B2/B3: also keeps the model letter and model role-play out of the composer
 
 
@@ -180,6 +181,12 @@ export default async function SessionPage({
     );
   }
 
+  // RR-472: how many replies the patient has. A mock gives no hints, as in the real test.
+  const cues =
+    current.taskType === "SPEAKING_ROLEPLAY" && current.item.slug
+      ? patientCues(await getPatientScript(current.item.slug), session.mode === "PRACTICE_SET")
+      : [];
+
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <header>
@@ -233,6 +240,7 @@ export default async function SessionPage({
         // function, for the same reason: a MOCK recording plays once, and a
         // PRACTICE one may be replayed. Never decided here. See audio-policy.ts.
         listeningOnePass={listeningAudioPolicy(session).onePass}
+        patientCues={cues}
         listeningPlayed={Boolean(current.audioPlayedAt)} // RR-345 (D1): a reload shows the mock recording as played
         // The server's clock, as an ISO string. The countdown renders from this
         // so a reload recomputes the time left instead of restarting it.

@@ -5,9 +5,9 @@ import { GUIDE_SLUGS, GUIDES_PATH } from "./src/lib/oet-guides/guides";
 // Parity with the family set already shipped on AlmiPrep / AlmiPTE / AlmiTOEFL /
 // AlmiKorean / AlmiItalian. Origins were checked against THIS repo, not copied:
 //   · the only remote image is the AlmiWorld logo (see `images` below);
-//   · listening audio is served from a SAME-ORIGIN route
-//     (/api/oet/audio/[attemptId]), not Vercel Blob — @vercel/blob is not even a
-//     dependency here — so media-src needs no external host, unlike AlmiPrep;
+//   · every recording is served from a SAME-ORIGIN route (/api/oet/audio,
+//     /api/oet/patient-line, /api/oet/model-audio). The Blob store behind them is
+//     private and read server-side, so media-src needs no external host;
 //   · the learner's Speaking recording is a blob: URL from MediaRecorder;
 //   · Whisper and Sonnet are called SERVER-side only, so no AI host belongs in
 //     connect-src; putting api.openai.com there would widen the policy for a
@@ -54,12 +54,7 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [{ protocol: "https", hostname: "almiworld.com" }],
   },
-  // Pre-rendered Listening audio is read from disk at request time, so nothing
-  // imports it and the tracer cannot see it. Without this the files are absent
-  // from the deployed function and every play silently falls back to paid TTS —
-  // the exact cost this replaces, failing quietly instead of loudly.
   outputFileTracingIncludes: {
-    "/api/oet/audio/[attemptId]": ["./audio/oet/**"],
     // /api/status reads the migration folder at request time and compares it to
     // what the database says it has applied. Nothing imports these files, so the
     // tracer cannot see them; without this the endpoint would report "migration

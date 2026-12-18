@@ -19,7 +19,7 @@ describe("RR-345 · one pass on the server", () => {
     expect(route).toMatch(/if \(!decision\.serve\) \{\s*return NextResponse\.json\(\{ ok: false, error: PLAYED_ONCE_MESSAGE, played: true \}, \{ status: 410/);
     expect(route).toMatch(/updateMany\(\{ where: \{ id: attempt\.id, audioPlayedAt: null \}, data: \{ audioPlayedAt: new Date\(\) \} \}\)/);
     expect(route).toMatch(/serveAudio\(file, _req, \{ noStore: onePass \}\)/);
-    expect(route.indexOf("onePassDecision(")).toBeLessThan(route.indexOf("prerendered(parsed.data)"));
+    expect(route.indexOf("onePassDecision(")).toBeLessThan(route.indexOf("storedClip("));
     expect(readFileSync("src/lib/oet/serve-audio.ts", "utf8")).toMatch(/"Cache-Control": opts\.noStore \? "no-store" : "private, max-age=3600"/);
     expect(PLAYED_ONCE_MESSAGE).toMatch(/heard once/);
   });

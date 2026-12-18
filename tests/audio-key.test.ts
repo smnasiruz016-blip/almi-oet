@@ -1,108 +1,73 @@
 /**
- * 🔴 THE RENDER SPEED MUST BE IN THE CONTENT KEY, AND THIS IS WHY.
- *
- * `audioKey()` names the file on disk. The renderer skips any item whose file is
- * already there, and the runtime route serves whatever that name resolves to. So
- * the key is the ONLY thing that decides whether a settings change reaches a
- * learner or is silently swallowed by the cache.
- *
- * Until 9 September 2026 the material was `{v, rate, kbps, segments}` — the
- * encoder settings were in it, and the SPEAKING RATE was not. That is the trap
- * this test exists to keep shut: change the speed with `lengthScale` left out of
- * the material and every key is unchanged, every filename is unchanged, the
- * renderer finds its own cache, and the old audio plays for ever. No error, no
- * failing gate, nothing to notice. `audio.ts`'s own comment had warned of exactly
- * this — "change one and every file re-renders rather than silently serving audio
- * that no longer matches the settings" — while the field was simply missing.
- *
- * ── WHY A GOLDEN HASH, WHICH IS NORMALLY A BAD IDEA ─────────────────────────
- *
- * `audioKey` takes only a payload; the settings come from module constants, so a
- * test cannot vary them and watch the key move. A frozen hash is the one thing
- * that does fail when the material's SHAPE changes — remove `lengthScale`, or
- * change any constant that belongs in the key, and this goes red.
- *
- * ⚠️ SO READ THE FAILURE BEFORE CHANGING THE NUMBER. A red here means one of:
- * the speed changed (intended — every file must then be re-rendered, and A7 will
- * fail until they are), the encoder settings changed (same), or something was
- * dropped from the material (a defect). Updating the constant below without
- * knowing which is how the cache silently keeps stale audio.
+ * THE KEY IS THE ONLY LINK between a rendered recording and the request that wants it (RR-472). It must move when anything the
+ * ear can hear moves, or the store would go on serving the old file; and it must not move otherwise, or every file is lost.
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import {
-  AUDIO_BITRATE_KBPS,
-  AUDIO_LENGTH_SCALE,
-  AUDIO_SAMPLE_RATE,
-  audioFileName,
-  audioKey,
-} from "@/lib/oet/audio";
+import { audioPath, clipKey, listeningKey, modelSegments, patientLineKey, planVoices, segmentsFor, type PatientScript } from "@/lib/oet/audio";
+import { accentOf, EDGE_VOICES, genderOf, listedVoice } from "@/lib/oet/edge-voices";
 
-/** A tiny fixed payload. Ours, invented for this test, and deliberately dull. */
-const PAYLOAD = {
-  audioScript: "Nurse: Good morning.\nPatient: Good morning.",
-  speakers: [
-    { role: "Nurse", voice: "alloy" },
-    { role: "Patient", voice: "onyx" },
-  ],
+const DIALOGUE = {
+  audioScript: "Nurse: Good morning. Patient: Good morning.",
+  speakers: [{ role: "Nurse", voice: "alloy" }, { role: "Patient", voice: "onyx" }],
+};
+const PATIENT: PatientScript = {
+  voice: { voice: "en-GB-RyanNeural", rate: "-5%", pitch: "+0Hz" },
+  childVoice: null,
+  lines: [{ text: "It hurts here.", tone: "worried", speaker: "patient", after: 1, label: null }],
 };
 
-describe("audioKey — the cache cannot outlive a settings change", () => {
-  it("is stable for the same payload", () => {
-    expect(audioKey(PAYLOAD as never)).toBe(audioKey(PAYLOAD as never));
+describe("the key of a recording", () => {
+  it("🔴 pins the key: if this moves, every recording must be rendered and uploaded again", () => {
+    expect(clipKey([{ voice: "en-AU-NatashaNeural", rate: "-8%", pitch: "+0Hz", text: "Good morning." }])).toBe("9bd186e550a0c5c1db95bd5c");
   });
 
-  it("is a 16-character hex name", () => {
-    expect(audioKey(PAYLOAD as never)).toMatch(/^[0-9a-f]{16}$/);
-    expect(audioFileName(audioKey(PAYLOAD as never))).toMatch(/^[0-9a-f]{16}\.mp3$/);
+  it("is stable, and names a path in the store", () => {
+    const k = listeningKey(DIALOGUE, "LISTENING_PART_A");
+    expect(listeningKey(DIALOGUE, "LISTENING_PART_A")).toBe(k);
+    expect(audioPath(k)).toMatch(/^oet\/[0-9a-f]{24}\.mp3$/);
   });
 
-  it("🔴 pins the key, so nothing can leave the material unnoticed", () => {
-    // see the header before touching this value
-    // 31 Oct 2026: moved with AUDIO_BITRATE_KBPS 48 → 40 (an encoder change; all 204 files re-rendered, A3 at 40)
-    expect(audioKey(PAYLOAD as never)).toBe("a7c3ccc74919fd55");
+  it("moves with the words, the voice, the rate and the pitch", () => {
+    const s = { voice: "en-AU-NatashaNeural", rate: "+0%", pitch: "+0Hz", text: "Hello." };
+    const keys = [s, { ...s, text: "Hello!" }, { ...s, voice: "en-GB-HollieNeural" }, { ...s, rate: "-5%" }, { ...s, pitch: "+5Hz" }].map((x) => clipKey([x]));
+    expect(new Set(keys).size).toBe(5);
   });
 
-  it("changes when the script changes", () => {
-    const other = { ...PAYLOAD, audioScript: PAYLOAD.audioScript + " Take a seat." };
-    expect(audioKey(other as never)).not.toBe(audioKey(PAYLOAD as never));
+  it("a Listening part sets the speed, so the same words in another part are another file", () => {
+    expect(listeningKey(DIALOGUE, "LISTENING_PART_B")).not.toBe(listeningKey(DIALOGUE, "LISTENING_PART_A"));
+    expect(() => listeningKey(DIALOGUE, "READING_PART_A")).toThrow(/no speaking rate/);
   });
 
-  it("changes when a speaker's voice changes", () => {
-    const other = {
-      ...PAYLOAD,
-      speakers: [
-        { role: "Nurse", voice: "onyx" },
-        { role: "Patient", voice: "alloy" },
-      ],
-    };
-    expect(audioKey(other as never)).not.toBe(audioKey(PAYLOAD as never));
+  it("🔴 the tone of a patient's line is for people: it changes nothing that is spoken", () => {
+    const line = PATIENT.lines[0];
+    expect(patientLineKey(PATIENT, { ...line, tone: "cheerful" })).toBe(patientLineKey(PATIENT, line));
+  });
+});
+
+describe("who speaks", () => {
+  it("the label is not read aloud, and two speakers never share a voice", () => {
+    const segs = segmentsFor(DIALOGUE, "LISTENING_PART_A");
+    expect(segs.map((s) => s.text)).toEqual(["Good morning.", "Good morning."]);
+    expect(segs[0].voice).not.toBe(segs[1].voice);
+    expect([genderOf(segs[0].voice), genderOf(segs[1].voice)]).toEqual(["F", "M"]);
   });
 
-  it("🔴 carries the render speed in its material, not only in the renderer", () => {
-    // The behavioural half is the pinned hash above. This half says WHICH field,
-    // so a failure names the thing that was dropped instead of leaving the next
-    // person to diff two hashes.
-    const src = readFileSync("src/lib/oet/audio.ts", "utf8");
-    const material = src.slice(src.indexOf("const material = JSON.stringify({"));
-    const body = material.slice(0, material.indexOf("});"));
-    for (const field of ["rate:", "kbps:", "lengthScale:", "segments:"]) {
-      expect(body, `${field} is not in audioKey's material`).toContain(field);
-    }
+  it("over many scripts the voices are Australian, British and American", () => {
+    const n: Record<string, number> = {};
+    for (let i = 0; i < 300; i++) for (const v of planVoices(`script ${i}`, [{ role: "Speaker", voice: "nova" }]).values()) n[accentOf(v)] = (n[accentOf(v)] ?? 0) + 1;
+    for (const a of ["en-AU", "en-GB", "en-US"]) expect(n[a], a).toBeGreaterThan(50);
   });
 
-  it("the renderer passes the SAME constant it hashes", () => {
-    // a literal in the renderer would let the voice speak at one speed while the
-    // key claimed another, and the cache would then be right about a wrong file
-    const renderer = readFileSync("scripts/render-audio.mts", "utf8");
-    expect(renderer).toContain("--length-scale");
-    expect(renderer).toContain("String(AUDIO_LENGTH_SCALE)");
-    expect(renderer).not.toMatch(/"--length-scale",\s*"1\./);
+  it("a name Edge retired becomes a listed voice; an unknown one is refused", () => {
+    expect(listedVoice("en-GB-RyanNeural")).toBe("en-GB-OliverNeural");
+    expect(EDGE_VOICES.has("en-GB-RyanNeural")).toBe(false);
+    expect(() => listedVoice("en-GB-NobodyNeural")).toThrow(/not on the checked Edge voice list/);
   });
 
-  it("the constants that belong in the key are the ones this test knows about", () => {
-    expect(AUDIO_SAMPLE_RATE).toBe(22050);
-    expect(AUDIO_BITRATE_KBPS).toBe(40); // 48 → 40 on 31 Oct 2026, for the audio function's size budget
-    expect(AUDIO_LENGTH_SCALE).toBe(1.5);
+  it("in a model role-play the professional differs from the patient in gender and accent", () => {
+    const segs = modelSegments(PATIENT, [{ who: "C", text: "Good morning." }, { who: "P", text: "It hurts here." }]);
+    expect(segs[1].voice).toBe("en-GB-OliverNeural");
+    expect(genderOf(segs[0].voice)).toBe("F");
+    expect(accentOf(segs[0].voice)).not.toBe("en-GB");
   });
 });

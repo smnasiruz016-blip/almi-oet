@@ -43,8 +43,9 @@ export function sanitizePayload(taskType: OetTaskType, payload: unknown): unknow
   }
   if (taskType === "WRITING_LETTER") {
     // B2: the model letter is an answer — it waits until the letter is submitted.
-    const { modelLetter: _model, ...rest } = p as { modelLetter?: unknown };
-    void _model;
+    // RR-472: nor the notes on how that letter meets the criteria.
+    const { modelLetter: _model, criterionNotes: _notes, ...rest } = p as { modelLetter?: unknown; criterionNotes?: unknown };
+    void _model; void _notes;
     return rest;
   }
   return payload;

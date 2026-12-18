@@ -212,7 +212,7 @@ export function OetResult({
       )}
 
       {/* B2/B3: the model letter / model role-play — after the attempt; in a MOCK it waits for the final review, like the answers */}
-      {!inMock && <ModelAnswer item={item} locked={modelLocked} />}
+      {!inMock && <ModelAnswer item={item} attemptId={attempt.id} locked={modelLocked} />}
 
       {variant === "single" && (
         <>
