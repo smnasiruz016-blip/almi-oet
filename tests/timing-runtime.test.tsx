@@ -222,12 +222,25 @@ describe("Writing crosses from reading time into writing time", () => {
     tick(60);
     expect(timer()).toContain("39:00");
 
-    // 40 minutes of writing: time up, composer shut, the letter submitted by the screen ("auto").
+    // 40 minutes of writing: time up, composer shut. RR-465: the letter is EMPTY (under the 5 real words the server
+    // needs), so nothing is sent and the screen says so honestly — never "being submitted", never "while you were away".
     expect(posts).toHaveLength(0);
     tick(39 * 60);
     expect(timer()).toContain("Time is up");
     expect(textarea()?.disabled).toBe(true);
+    expect(text()).toContain("Time is up: at least 5 words are needed for feedback");
+    expect(text()).not.toContain("being submitted");
+    expect(text()).not.toContain("while you were away");
+    expect(buttonNamed("Try again")).toBeDefined();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("RR-465: a letter of 5+ real words is still submitted by the screen at zero (\"auto\")", () => {
+    window.localStorage.setItem("oet-draft:runtime-test", JSON.stringify("Dear Doctor, I am writing to refer Mr Smith."));
+    mount(composer("WRITING_LETTER", WRITING_PAYLOAD));
+    tick(45 * 60);
     expect(text()).toContain("Time is up for this section");
+    expect(text()).not.toContain("while you were away");
     expect(posts).toHaveLength(1);
     expect(posts[0].body.afterTime).toBe("auto");
   });
