@@ -96,3 +96,78 @@ export function secondsRemaining(
   if (Number.isNaN(end.getTime())) return null;
   return Math.max(0, Math.floor((end.getTime() - now.getTime()) / 1000));
 }
+
+// ── RR-460 · THE MOCK COUNTDOWN STANDARD ────────────────────────────────────
+//
+// Before RR-460, three things were wrong with the clock, measured in this repo:
+//   1. At zero the Reading screen locked the answers and said "submit to see how you did" — and the submit route then
+//      refused every submit past deadlineAt with 422. A learner who was there when the clock ran out could neither
+//      submit nor move on: in a mock that was a dead end.
+//   2. A learner who came back after the deadline (reload or new visit) got the same 422, with no choice offered.
+//   3. A mock's Reading Parts B and C (6 + 2 items) each got their own 45 minutes, so the "45 minutes in total" section
+//      could run for six hours.
+// Now: zero while present → the answers given are submitted by the screen itself ("auto", accepted for a short grace
+// after the deadline); away → the learner chooses "Submit what I had" ("chosen") or "Start this section again" (a fresh
+// clock, /api/oet/restart-clock); a mock's Reading B and C share one clock (mockStepDeadline).
+
+/** How the late submit was made. Absent = an ordinary submit. */
+export type AfterTime = "auto" | "chosen";
+
+/** Seconds after the deadline in which the screen's own submit at zero is still accepted (network and a slow tab). */
+export const AUTO_SUBMIT_GRACE_SECONDS = 120;
+
+/** The server's answer to a submit. Past the deadline, only the screen's own submit at zero (within the grace) or the
+ *  learner's explicit "Submit what I had" is accepted; anything else is refused, so a section that ran out while the
+ *  learner was away is NEVER submitted without their choice. */
+export function lateSubmitVerdict(
+  deadlineAt: Date | null | undefined,
+  afterTime: unknown,
+  now: Date = new Date(),
+): "OK" | "REFUSE" {
+  if (!isPastDeadline(deadlineAt, now)) return "OK";
+  if (afterTime === "chosen") return "OK";
+  if (afterTime === "auto" && now.getTime() - (deadlineAt as Date).getTime() <= AUTO_SUBMIT_GRACE_SECONDS * 1000) return "OK";
+  return "REFUSE";
+}
+
+/** Task types that share ONE section clock inside a mock: OET's "45 minutes in total to complete Reading Parts B and C"
+ *  (TIMING_SOURCES.readingBandC). */
+export const SHARED_SECTION_TASKS: readonly OetTaskType[] = ["READING_PART_B", "READING_PART_C"];
+
+/** The deadline of a MOCK step: a Reading B/C step takes the section clock already running (the latest deadline of the
+ *  earlier B/C steps — "Start this section again" moves it), otherwise its own limit as in practice. */
+export function mockStepDeadline(
+  taskType: OetTaskType,
+  itemTimeLimitSeconds: number,
+  earlier: readonly { taskType: OetTaskType; deadlineAt: Date | null }[],
+  now: Date = new Date(),
+): Date | null {
+  if (SHARED_SECTION_TASKS.includes(taskType)) {
+    const running = earlier
+      .filter((a) => SHARED_SECTION_TASKS.includes(a.taskType) && a.deadlineAt instanceof Date)
+      .map((a) => (a.deadlineAt as Date).getTime());
+    if (running.length) return new Date(Math.max(...running));
+  }
+  return attemptDeadline(taskType, itemTimeLimitSeconds, now);
+}
+
+/** The Writing clock, kept in the browser (localStorage, keyed by attempt): the 5 minutes of reading time, then 40 of
+ *  writing, from the moment the task was first opened — so a reload never hands out a fresh 45 minutes. */
+export function writingClock(
+  startedAtMs: number,
+  nowMs: number,
+  t: { readingSeconds: number; writingSeconds: number },
+): { phase: "reading" | "writing"; readingLeft: number; writingLeft: number; over: boolean } {
+  const elapsed = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+  const readingLeft = Math.max(0, t.readingSeconds - elapsed);
+  const writingLeft = Math.max(0, t.readingSeconds + t.writingSeconds - elapsed);
+  return { phase: readingLeft > 0 ? "reading" : "writing", readingLeft, writingLeft: readingLeft > 0 ? t.writingSeconds : writingLeft, over: writingLeft <= 0 };
+}
+
+/** The words every timed screen uses (the standard's own wording). */
+export const CLOCK_COPY = {
+  timeUp: "Time is up for this section",
+  away: "Time ran out for this section while you were away",
+  submitWhatIHad: "Submit what I had",
+  startAgain: "Start this section again",
+} as const;
