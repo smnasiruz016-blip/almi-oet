@@ -16,8 +16,6 @@ mkdirSync(SHOTS, { recursive: true });
 const noSideScroll = async (page: Page, what: string) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${what} scrolls sideways at 430px`).toBeLessThanOrEqual(0);
 
-test.describe.configure({ mode: "serial" });
-
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
   await page.fill('input[name="email"]', fixture.email);
@@ -39,11 +37,13 @@ test("the patient's recordings are served to the learner who owns the card, in o
   await expect(patient).toBeVisible();
   await noSideScroll(page, "The role-play");
 
-  const first = page.waitForResponse((r) => r.url().includes("/api/oet/patient-line/"));
+  const reply = (n: number) => page.waitForResponse((r) => new RegExp(`/api/oet/patient-line/[^/]+/${n}$`).test(r.url()), { timeout: 60_000 });
+  const first = reply(1);
+  const second = reply(2); // fetched early, while the learner answers reply 1, so it starts at once
   await page.getByTestId("patient-next").click();
   const one = await first;
   expect([200, 206]).toContain(one.status());
-  expect(one.url()).toMatch(/\/1$/);
+  await expect(patient).toHaveAttribute("data-heard", "1");
   await page.screenshot({ path: join(SHOTS, "60-patient-voice-430.png") });
 
   const stranger = await browser.newContext();
@@ -51,10 +51,11 @@ test("the patient's recordings are served to the learner who owns the card, in o
   expect(refused.status(), "a visitor who is not signed in got the patient's recording").toBe(401);
   await stranger.close();
 
-  const second = page.waitForResponse((r) => /\/api\/oet\/patient-line\/[^/]+\/2$/.test(r.url()), { timeout: 60_000 });
   await expect(page.getByTestId("patient-next")).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId("patient-next").click();
   expect([200, 206]).toContain((await second).status());
+  await expect(patient).toHaveAttribute("data-heard", "2");
+  await expect(page.getByText("could not be played")).toHaveCount(0);
 });
 
 test("a study plan: a date and a grade in, this week's work and the days left out", async ({ page }) => {
