@@ -239,6 +239,9 @@ const TIME_UP_UNDER_FLOOR =
   `Time is up: at least ${MIN_LETTER_WORDS} words are needed for feedback, so nothing was submitted.`;
 const TIME_UP_NOT_SENT = `${CLOCK_COPY.timeUp}. Your letter was not submitted.`;
 const TRY_AGAIN = "Try again";
+// RR-467 · READING AT ZERO, ON THE PAGE, WHEN THE SCREEN'S OWN SUBMIT FAILS. Before, the page kept saying "being
+// submitted" with the error under it. "Being submitted" is shown only while that submit is in flight.
+const TIME_UP_ANSWERS_NOT_SENT = `${CLOCK_COPY.timeUp}. Your answers were not submitted.`;
 
 /** Shown when the Writing clock reached zero while the learner was ON the page and nothing was (or could be)
  *  submitted. Never uses the away wording. */
@@ -830,10 +833,19 @@ function ReadingComposer({
           onStartAgain={() => void startAgain()}
         />
       )}
-      {expired && !away && (
+      {expired && !away && !error && (
         <p className="rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-3 text-sm font-semibold text-almi-ink">
           {TIME_UP_NOTE}
         </p>
+      )}
+      {/* RR-467: the screen's own submit at zero failed → say so, and "Try again" sends the same answers again (the
+          learner's explicit choice, accepted past the deadline). Never "being submitted", never the away wording. */}
+      {expired && !away && error && (
+        <TimeUpChoice
+          busy={submitting}
+          message={TIME_UP_ANSWERS_NOT_SENT}
+          onTryAgain={() => void submit({ answers: readDraft<Record<string, string>>(attemptId) ?? answers }, "chosen")}
+        />
       )}
 
       <HighlightableTexts texts={texts} />
