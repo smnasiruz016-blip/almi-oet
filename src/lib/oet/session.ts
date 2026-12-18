@@ -16,13 +16,14 @@
 import { Prisma } from "@prisma/client";
 import type { OetDifficulty, OetProfession, OetSubTest, OetTaskType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { OET_TASKS, MOCK_PLAN } from "@/lib/oet/registry";
+import { OET_TASKS, MOCK_PLAN, OET_HANDLERS } from "@/lib/oet/registry";
 import { fractionToEstimate, type GradeEstimate } from "@/lib/oet/scale";
 import { isPerProfession } from "@/lib/oet/types";
 import { poolWhere } from "@/lib/oet/pool";
-import { attemptDeadline } from "@/lib/oet/deadline";
+import { attemptDeadline, isPastDeadline, mockStepDeadline } from "@/lib/oet/deadline";
 import { formCompleteness } from "@/lib/oet/form-completeness";
 import { planOf } from "@/lib/oet/exam-map";
+import { pickFromSweep, sweepKey } from "@/lib/oet/sweep";
 
 const DIFFICULTIES: OetDifficulty[] = ["FOUNDATION", "CORE", "STRETCH"];
 /** Items served in one PRACTICE_SET run of an auto-marked task type.
@@ -100,6 +101,7 @@ export function pickForm(complete: string[], started: (string | null)[], random:
  *  When `form` is set the pick is CONFINED to that form — no fallback to the
  *  wider bank, because a silent fallback is exactly the dilution this prevents. */
 async function pickItemId(
+  userId: string,
   taskType: OetTaskType,
   difficulty: OetDifficulty,
   profession: OetProfession | null,
@@ -115,32 +117,43 @@ async function pickItemId(
   // set actually drawn from — advertising 21 while handing out of a pool of 18,
   // silently. Same function, one definition, no drift possible.
   const base = poolWhere(taskType, profession);
-  const notIn = excludeIds.length ? { id: { notIn: excludeIds } } : {};
   // Form coherence applies to the objective sub-tests only; Writing and Speaking
   // are per-profession and belong to no form.
   const formFilter = form && !isPerProfession(subTest) ? { form } : {};
 
-  // Prefer the difficulty pool, then any unused item, then anything at all — all
-  // three within the form when one is set.
+  // RR-460: THE LEARNER'S SWEEP, not Math.random(). This used to draw at random
+  // and exclude only the items of the CURRENT session, so a learner pressing
+  // "Start a set" could meet the same item again while others never came. Now:
+  // the learner's own order of the pool (sweep.ts), the first item not served in
+  // their current round, preferring the difficulty the set asks for, never an
+  // item this session already holds. Every item is served before any repeats.
+  // Within a form (mock) the pool is confined to that form, as before.
   let pool = await prisma.oetItem.findMany({
-    where: { ...base, difficulty, ...formFilter, ...notIn },
-    select: { id: true },
+    where: { ...base, ...formFilter },
+    select: { id: true, difficulty: true },
   });
-  if (pool.length === 0) {
-    pool = await prisma.oetItem.findMany({
-      where: { ...base, ...formFilter, ...notIn },
-      select: { id: true },
-    });
-  }
   if (pool.length === 0 && !form) {
-    pool = await prisma.oetItem.findMany({
-      where: base,
-      select: { id: true },
-    });
+    pool = await prisma.oetItem.findMany({ where: base, select: { id: true, difficulty: true } });
   }
   if (pool.length === 0) return null;
-  return pool[Math.floor(Math.random() * pool.length)].id;
+  // A mock never repeats an item inside its form: when the form has nothing left, the step is not made (as before).
+  if (form && pool.every((p) => excludeIds.includes(p.id))) return null;
+  const ids = pool.map((p) => p.id);
+  const history = await prisma.oetAttempt.findMany({
+    where: { userId, itemId: { in: ids } },
+    orderBy: { startedAt: "asc" },
+    select: { itemId: true },
+  });
+  return pickFromSweep({
+    ids,
+    difficultyOf: new Map(pool.map((p) => [p.id, p.difficulty])),
+    difficulty,
+    history: history.map((h) => h.itemId),
+    excludeIds,
+    seedKey: sweepKey(userId, taskType, profession ?? "common", form ?? ""),
+  });
 }
+
 
 async function pickPracticeStart(
   userId: string,
@@ -171,17 +184,20 @@ async function createStepAttempt(params: {
   /** A specific exercise the learner chose. Already validated against their pool
    *  by startSession; when absent the picker chooses at random as before. */
   itemId?: string | null;
-}): Promise<boolean> {
+  /** RR-460 · a MOCK's earlier steps, so Reading Parts B and C share ONE section clock (mockStepDeadline). */
+  earlier?: { taskType: OetTaskType; deadlineAt: Date | null }[];
+}): Promise<{ id: string; deadlineAt: Date | null } | null> {
   const itemId =
     params.itemId ??
     (await pickItemId(
+      params.userId,
       params.taskType,
       params.difficulty,
       params.profession,
       params.excludeIds ?? [],
       params.form,
     ));
-  if (!itemId) return false;
+  if (!itemId) return null;
   // 🔴 THE CLOCK STARTS ON THE SERVER, NOT IN THE BROWSER. Read from the item so
   // a per-item limit is honoured, and never from anything the client sent — a
   // deadline a candidate can choose is not a deadline. Null for the task types
@@ -190,7 +206,7 @@ async function createStepAttempt(params: {
     where: { id: itemId },
     select: { timeLimitSeconds: true },
   });
-  await prisma.oetAttempt.create({
+  const created = await prisma.oetAttempt.create({
     data: {
       userId: params.userId,
       itemId,
@@ -199,10 +215,41 @@ async function createStepAttempt(params: {
       status: "IN_PROGRESS",
       sessionId: params.sessionId,
       sessionStep: params.step,
-      deadlineAt: attemptDeadline(params.taskType, item?.timeLimitSeconds ?? 0),
+      deadlineAt: params.earlier
+        ? mockStepDeadline(params.taskType, item?.timeLimitSeconds ?? 0, params.earlier)
+        : attemptDeadline(params.taskType, item?.timeLimitSeconds ?? 0),
+    },
+    select: { id: true, deadlineAt: true },
+  });
+  return created;
+}
+
+/** RR-460 · a MOCK step whose section clock ran out before the step was reached (Reading Parts B/C share one 45-minute
+ *  clock): the section has ended, so the step is closed as given — no answers, 0 points — and the mock moves on. No AI:
+ *  only the objective sub-tests have a server clock. */
+async function closeTimedOutStep(attemptId: string, userId: string): Promise<void> {
+  const attempt = await prisma.oetAttempt.findFirst({ where: { id: attemptId, userId }, include: { item: true } });
+  if (!attempt) return;
+  const handler = OET_HANDLERS[attempt.taskType];
+  if (!handler || handler.mode === "AI") return;
+  const run = await handler.run({
+    payload: attempt.item.payload,
+    response: { answers: {} },
+    userId,
+    profession: attempt.item.profession,
+    slug: attempt.item.slug,
+  });
+  await prisma.oetAttempt.update({
+    where: { id: attempt.id },
+    data: {
+      status: "SCORED",
+      response: { answers: {}, timedOut: true } as Prisma.InputJsonValue,
+      pointsEarned: 0,
+      pointsMax: run.pointsMax,
+      gradeEstimate: fractionToEstimate(0) as unknown as Prisma.InputJsonValue,
+      submittedAt: new Date(),
     },
   });
-  return true;
 }
 
 export async function startSession(input: {
@@ -361,6 +408,8 @@ export async function advanceSession(sessionId: string, userId: string): Promise
     profession: session.profession,
     excludeIds: session.attempts.map((a) => a.itemId),
     form,
+    // RR-460: a mock's Reading Parts B and C run on ONE section clock, as in the exam (mockStepDeadline).
+    earlier: session.mode === "MOCK" ? session.attempts : undefined,
   });
   await prisma.oetSession.update({
     where: { id: session.id },
@@ -371,6 +420,12 @@ export async function advanceSession(sessionId: string, userId: string): Promise
       ...(ok ? {} : { status: "COMPLETED", completedAt: new Date() }),
     },
   });
+  // RR-460: the section clock had already run out when this step was reached — the section has ended, so the step is
+  // closed as given (nothing answered) and the mock moves on to the next section. Bounded by the plan's length.
+  if (ok && session.mode === "MOCK" && isPastDeadline(ok.deadlineAt)) {
+    await closeTimedOutStep(ok.id, userId);
+    await advanceSession(sessionId, userId);
+  }
 }
 
 /** Aggregate independent per-sub-test grade estimates from a session's scored

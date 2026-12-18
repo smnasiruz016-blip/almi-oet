@@ -34,45 +34,26 @@
 //   (auth)/layout.tsx       user={null}        auth pages are for signed-out people
 //   page.tsx, not-found.tsx user={null}        the two static pages, ISR preserved
 //
-// ⚠️ THE RESIDUAL, STATED: `/`, `/forgot-password` and the 404 render the
-// signed-out nav even to a signed-in learner. That is the price of keeping them
-// static, and it is a deliberate trade, not an oversight. tests/header-session
-// asserts the split so nobody has to guess which pages are which.
+// RR-460: THE RESIDUAL IS CLOSED. `/`, the auth pages, the 404 and the AlmiVisibility pages still render the
+// signed-out nav in their static HTML (they stay cached), and the header then asks /api/me once in the browser
+// (HeaderNav + useSignedIn, the AlmiGoethe RR-452 pattern) and swaps "Log in" and the trial button for "Account" and
+// "Log out". tests/header-session asserts the split so nobody has to guess which pages are which.
 
 import Link from "next/link";
 import { logoutAction } from "@/lib/auth/logout-action";
 import { AlmiWorldBar } from "@/components/almiworld/AlmiWorldBar";
-import { HeaderMobileMenu } from "./HeaderMobileMenu";
+import { HeaderNav } from "./HeaderNav";
+import { PRODUCT_NAV_SIGNED_OUT } from "./header-nav";
 
-export type NavItem = { label: string; href: string };
-
-// Product entry points into AlmiOET's own practice product.
-export const PRODUCT_NAV_SIGNED_OUT: readonly NavItem[] = [
-  { label: "Practice", href: "/practice" },
-  { label: "Log in", href: "/login" },
-];
-
-// Signed in: no "Log in", and no trial CTA — see trialCtaFor() below.
-export const PRODUCT_NAV_SIGNED_IN: readonly NavItem[] = [
-  { label: "Practice", href: "/practice" },
-  { label: "My account", href: "/account" },
-];
-
-/** 🔴 ONE derivation, shared by the desktop row and the mobile drawer. Two
- *  copies of this decision would be two things that can disagree, and the
- *  mobile menu disagreeing is exactly as wrong as the desktop one. */
-export function productNavFor(signedIn: boolean): readonly NavItem[] {
-  return signedIn ? PRODUCT_NAV_SIGNED_IN : PRODUCT_NAV_SIGNED_OUT;
-}
-
-/** The trial CTA is for people who could still start a trial. Someone signed in
- *  cannot, and telling them to is the bug this file exists to fix. */
-export function showTrialCta(signedIn: boolean): boolean {
-  return !signedIn;
-}
-
-// Primary CTA → create an account and start practising.
-export const GET_STARTED_HREF = "/signup";
+// RR-460: the nav rule lives in header-nav.ts (shared with the client HeaderNav); re-exported here unchanged.
+export {
+  GET_STARTED_HREF,
+  PRODUCT_NAV_SIGNED_IN,
+  PRODUCT_NAV_SIGNED_OUT,
+  productNavFor,
+  showTrialCta,
+  type NavItem,
+} from "./header-nav";
 
 // Back-compat for anything still importing the old flat constant. The signed-out
 // nav IS what that name always meant.
@@ -86,8 +67,6 @@ export function GlobalHeader({
   user?: { email: string } | null;
 }) {
   const signedIn = Boolean(user);
-  const productNav = productNavFor(signedIn);
-  const trialCta = showTrialCta(signedIn);
 
   return (
     <header
@@ -106,44 +85,9 @@ export function GlobalHeader({
           <span className="text-xl font-semibold tracking-tight text-almi-ink">AlmiOET</span>
         </Link>
 
-        {/* Desktop: AlmiOET's own actions (the family menus are in the AlmiWorld bar above). */}
-        <div className="hidden flex-1 flex-col items-end gap-2 lg:flex">
-          <div className="flex items-center gap-x-4">
-            {productNav.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="rounded-sm text-base font-semibold text-almi-ink hover:text-almi-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-almi-coral focus-visible:ring-offset-2 focus-visible:ring-offset-almi-bg"
-              >
-                {item.label}
-              </Link>
-            ))}
-            {trialCta ? (
-              <Link
-                href={GET_STARTED_HREF}
-                className="inline-flex min-h-[40px] items-center justify-center bg-almi-coral px-5 py-2 text-sm font-semibold text-almi-ink hover:bg-almi-coral-deep focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-almi-coral/30"
-                style={{ borderRadius: 9999 }}
-              >
-                Try free for 48 hours
-              </Link>
-            ) : (
-              <form action={logoutAction}>
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[40px] items-center justify-center rounded-full border border-almi-ink/20 px-5 py-2 text-sm font-semibold text-almi-ink hover:border-almi-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-almi-coral"
-                >
-                  Log out
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:hidden">
-          {/* The drawer is handed the SAME derived nav and the same flag, not a
-              second copy of the rule. */}
-          <HeaderMobileMenu productNav={[...productNav]} trialCta={trialCta} logout={logoutAction} />
-        </div>
+        {/* RR-460: the actions, by sign-in state. A layout that read the session passes it; a static page (user null)
+            lets the header ask /api/me in the browser. */}
+        <HeaderNav signedIn={signedIn} probe={!signedIn} logout={logoutAction} />
       </div>
     </header>
   );

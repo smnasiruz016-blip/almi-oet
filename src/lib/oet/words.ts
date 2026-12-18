@@ -47,7 +47,12 @@
  * `Intl.Segmenter` will replace the whitespace split here; the RULING above is
  * policy and stays whatever the tokeniser becomes.
  */
+/** A letter or a digit in any script (built with RegExp: the tsconfig target, ES2017, predates the u-flag classes). */
+const LETTER_OR_DIGIT = new RegExp("[\\p{L}\\p{N}]", "u");
+
 export function words(s: string | undefined | null): number {
   if (typeof s !== "string") return 0;
-  return (s.match(/[^\s]+/g) ?? []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
+  // RR-460: the network word rule (Goethe #38, RR-456): a letter or a digit in ANY script, not only A-Z / 0-9 — so
+  // "é", "日本" or "½" alone is a word, and a lone dash, bullet or dot still is not.
+  return (s.match(/[^\s]+/g) ?? []).filter((t) => LETTER_OR_DIGIT.test(t)).length;
 }

@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { GET_STARTED_HREF, type NavItem } from "./GlobalHeader";
+import { GET_STARTED_HREF, type NavItem } from "./header-nav";
 import { ALMIWORLD_FAMILY } from "@/lib/almiworld-family";
 
 // The nav and the trial flag are DERIVED ONCE in GlobalHeader and handed down.

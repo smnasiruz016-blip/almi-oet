@@ -54,10 +54,18 @@ const router = {
 
 let container: HTMLDivElement;
 let root: Root;
+// RR-460: the screen submits by itself at zero; every submit is recorded here, never sent.
+let posts: { url: string; body: Record<string, unknown> }[] = [];
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
+  window.localStorage.clear();
+  posts = [];
+  vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+    posts.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : {} });
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -67,6 +75,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function mount(el: ReactElement) {
@@ -75,7 +84,7 @@ function mount(el: ReactElement) {
   });
 }
 
-function composer(taskType: string, payload: unknown, allowSkipPreparation?: boolean) {
+function composer(taskType: string, payload: unknown, allowSkipPreparation?: boolean, deadlineAt?: string | null) {
   return (
     <OetComposer
       attemptId="runtime-test"
@@ -83,6 +92,7 @@ function composer(taskType: string, payload: unknown, allowSkipPreparation?: boo
       prompt="Runtime test."
       payload={payload}
       allowSkipPreparation={allowSkipPreparation}
+      deadlineAt={deadlineAt}
     />
   );
 }
@@ -137,7 +147,7 @@ describe("the countdown actually decrements", () => {
 });
 
 describe("Reading Part A expires at 15 minutes", () => {
-  it("locks the answer inputs at 00:00 while Submit stays enabled", () => {
+  it("RR-460: at 00:00 the section ends by itself — inputs lock, the notice shows, the answers given are submitted", () => {
     mount(composer("READING_PART_A", READING_PAYLOAD));
 
     const input = () => container.querySelector("input[type=text]") as HTMLInputElement | null;
@@ -151,19 +161,36 @@ describe("Reading Part A expires at 15 minutes", () => {
     expect(input()?.disabled).toBe(false);
     expect(text()).not.toContain("Time is up");
 
+    expect(posts).toHaveLength(0);
+
     // The limit.
     tick(1);
     expect(timer()).toContain("Time is up");
     expect(input()?.disabled).toBe(true);
-    expect(text()).toContain("Time is up. You can't change your answers now");
+    expect(text()).toContain("Time is up for this section");
+    expect(text()).not.toContain("while you were away");
 
-    // The whole point of not auto-submitting: the learner can still hand it in.
-    expect(submit()?.disabled).toBe(false);
+    // RR-460: the learner was here, so the answers given are submitted by the screen ("auto"), once.
+    expect(posts.filter((p) => p.url === "/api/oet/submit")).toHaveLength(1);
+    expect(posts[0].body.afterTime).toBe("auto");
+    expect((container.querySelector('[data-testid="submit-answers"]') as HTMLButtonElement).disabled).toBe(true);
 
-    // And it does not keep counting into negative time.
+    // And it does not keep counting into negative time, or submit twice.
     tick(120);
     expect(timer()).toContain("Time is up");
-    expect(submit()?.disabled).toBe(false);
+    expect(posts.filter((p) => p.url === "/api/oet/submit")).toHaveLength(1);
+  });
+
+  it("RR-460: a section that ran out while the learner was away is NEVER submitted without their choice", () => {
+    mount(composer("READING_PART_A", READING_PAYLOAD, undefined, new Date(Date.now() - 60_000).toISOString()));
+    tick(5);
+    expect(text()).toContain("Time ran out for this section while you were away");
+    expect(posts).toHaveLength(0);
+    const choose = buttonNamed("Submit what I had") as HTMLButtonElement;
+    expect(buttonNamed("Start this section again")).toBeDefined();
+    act(() => choose.click());
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.afterTime).toBe("chosen");
   });
 });
 
@@ -186,18 +213,37 @@ describe("Writing crosses from reading time into writing time", () => {
     // 5 minutes: the phase flips on its own, with no interaction.
     tick(1);
     expect(textarea()?.disabled).toBe(false);
-    expect(submit()?.disabled).toBe(false);
+    // RR-460: the real-words minimum is on screen too — an empty letter cannot be submitted.
+    expect(submit()?.disabled).toBe(true);
+    expect(text()).toContain("Write at least 5 words");
     expect(timer()).toContain("40:00");
     expect(text()).toContain("Case notes"); // still readable while writing
 
     tick(60);
     expect(timer()).toContain("39:00");
 
-    // 40 minutes of writing: time up, composer shut, submit still available.
+    // 40 minutes of writing: time up, composer shut, the letter submitted by the screen ("auto").
+    expect(posts).toHaveLength(0);
     tick(39 * 60);
     expect(timer()).toContain("Time is up");
     expect(textarea()?.disabled).toBe(true);
-    expect(submit()?.disabled).toBe(false);
+    expect(text()).toContain("Time is up for this section");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.afterTime).toBe("auto");
+  });
+
+  it("RR-460: a reload keeps the clock (no fresh 45 minutes), and time that ran out while away asks first", () => {
+    window.localStorage.setItem("oet-clock:runtime-test", String(Date.now() - 10 * 60 * 1000));
+    mount(composer("WRITING_LETTER", WRITING_PAYLOAD));
+    tick(1);
+    expect(timer()).toContain("34:5"); // 45 − 10 minutes, not 05:00 again
+    act(() => root.unmount());
+    root = createRoot(container);
+    window.localStorage.setItem("oet-clock:runtime-test", String(Date.now() - 50 * 60 * 1000));
+    mount(composer("WRITING_LETTER", WRITING_PAYLOAD));
+    tick(2);
+    expect(text()).toContain("Time ran out for this section while you were away");
+    expect(posts).toHaveLength(0);
   });
 });
 
