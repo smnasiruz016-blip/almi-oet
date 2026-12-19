@@ -42,6 +42,10 @@ export default async function VocabularyPage({ params, searchParams }: { params:
         <Link href={href("use")} className={tabCls(tab === "use")} aria-current={tab === "use" ? "page" : undefined}>Use</Link>
       </nav>
 
+      <Link href={`/vocabulary/${prof.slug}/cards`} data-vocab-cards className="flex min-h-[48px] items-center justify-between gap-3 rounded-2xl border border-almi-coral/30 bg-almi-paper px-4 py-3 text-sm font-semibold text-almi-ink hover:border-almi-coral">
+        <span>Learn these words with flashcards</span><span aria-hidden>→</span>
+      </Link>
+
       <form method="get" className="flex gap-2" role="search">
         <input type="hidden" name="tab" value={tab} />
         <label className="sr-only" htmlFor="vocab-q">Search</label>

@@ -30,3 +30,6 @@ docs/sources/*.pdf
 # Scratch measurement files left in the repo root — never committed.
 val_tmp.mts
 tests/e2e/.logs/
+
+# RR-472: rendered audio is stored in Vercel Blob, never in git. audio/manifest.json is the committed record.
+.audio/

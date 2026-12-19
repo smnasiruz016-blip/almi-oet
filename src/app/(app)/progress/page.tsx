@@ -22,6 +22,9 @@ import { formatDateUTC } from "@/lib/format-date";
 import { BELOW_PUBLISHED_BANDS, OET_BENCHMARK_B, formatRange } from "@/lib/oet/scale";
 import { PROFESSIONS, professionLabel } from "@/lib/oet/professions";
 import { track } from "@/lib/analytics/track";
+import { ScoreChart } from "@/components/oet/ScoreChart";
+import { savedPlan, scoreHistory } from "@/lib/oet/study-plan-data";
+import { daysUntil, TARGET_SCORE } from "@/lib/oet/study-plan";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +36,12 @@ export const metadata = {
 
 export default async function ProgressPage() {
   const user = await requireUser();
-  const progress = await buildProgress(user.id, user.targetProfession ?? null);
+  const [progress, history, plan] = await Promise.all([
+    buildProgress(user.id, user.targetProfession ?? null),
+    scoreHistory(user.id),
+    savedPlan(user.id),
+  ]);
+  const daysLeft = plan ? daysUntil(plan.examDate, new Date()) : null;
   // A page view, labelled as one. Retention, not conversion.
   track("progress_view", { path: "/progress" });
 
@@ -44,6 +52,16 @@ export default async function ProgressPage() {
         {user.targetProfession
           ? `${professionLabel(user.targetProfession)} · practice estimates only — confirm what you need with your regulator.`
           : "Practice estimates only — confirm what you need with your regulator."}
+      </p>
+
+      {/* RR-472: the countdown, or the way to set one */}
+      <p data-testid="progress-plan" className="mt-3 text-sm text-almi-text">
+        {daysLeft !== null && daysLeft >= 0 ? (
+          <><span className="font-semibold text-almi-ink">{daysLeft} {daysLeft === 1 ? "day" : "days"}</span> to your exam. </>
+        ) : null}
+        <Link href="/plan" className="inline-flex min-h-[44px] items-center font-semibold text-almi-accent-deep underline">
+          {daysLeft !== null && daysLeft >= 0 ? "See this week's plan" : "Set your exam date and get a weekly plan"}
+        </Link>
       </p>
 
       {/* ── the brand-new learner: one line, not four empty cards ────────── */}
@@ -152,6 +170,8 @@ export default async function ProgressPage() {
           </Link>
         </section>
       ) : null}
+
+      <ScoreChart history={history} target={TARGET_SCORE[plan?.targetGrade ?? "B"]} />
 
       {/* ── the last five ───────────────────────────────────────────────── */}
       {progress.recent.length > 0 ? (

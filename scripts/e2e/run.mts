@@ -34,6 +34,7 @@ import { join, dirname } from "node:path";
 import { assertNotInsideOutputDir, serverLogPath } from "./server-log-path.mjs";
 import { assertDisposable, startDisposablePostgres, type DisposableDb } from "./disposable-db.mjs";
 import { seedFixture } from "./seed-fixture.mjs";
+import { writeAudioFixture } from "./audio-fixture.mjs";
 
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -130,6 +131,9 @@ async function main() {
       ...process.env,
       DATABASE_URL: url,
       DATABASE_URL_UNPOOLED: url,
+      // RR-472: the recordings live in a private store this run cannot reach. The walk reads stand-ins of the same length.
+      OET_AUDIO_DIR: writeAudioFixture(join(workDir, "audio")),
+      VOCABULARY_ON: "1",
     };
 
     // 3 · prove .env.local cannot win

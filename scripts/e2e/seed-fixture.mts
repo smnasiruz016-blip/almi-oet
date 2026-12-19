@@ -46,6 +46,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { assertDisposable } from "./disposable-db.mjs";
 import { GEN_ITEMS } from "../seed/gen/index";
+import { PATIENT_SCRIPTS } from "../seed/patient-scripts";
 import {
   splitByRetireList,
   readRetireList,
@@ -548,6 +549,9 @@ export async function seedFixture(url: string): Promise<Fixture> {
       items.push(...forPart);
     }
     await prisma.oetItem.createMany({ data: items });
+    await prisma.oetPatientScript.createMany({
+      data: Object.entries(PATIENT_SCRIPTS).map(([itemSlug, s]) => ({ itemSlug, voice: s.voice, childVoice: s.childVoice ?? Prisma.DbNull, lines: s.lines })),
+    });
 
     const password = `e2e-${randomBytes(9).toString("hex")}`;
     const email = `e2e-${randomBytes(6).toString("hex")}@almioet.invalid`;

@@ -1,7 +1,7 @@
 // Trial caps on the metered surface.
 //
 // Writing (Sonnet) and Speaking (Whisper -> Sonnet) are the only per-use costs
-// left after the Piper switch — Listening audio is pre-rendered and Reading is
+// left since Listening went offline — its audio is pre-rendered and Reading is
 // deterministic. Before this file, `trialing` was treated as fully paid with no
 // cap of any kind, so a 7-day trial bought unlimited Sonnet and Whisper on a
 // card that had not yet been charged, and could then be cancelled on day 7.

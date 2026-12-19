@@ -29,11 +29,12 @@
  * `profession: null`, so they are filtered on `{ profession: null }` — not left
  * unfiltered, which would let a profession-tagged item leak into a shared pool.
  */
-import type { OetProfession, OetTaskType, Prisma } from "@prisma/client";
+import type { OetProfession, OetSubTest, OetTaskType, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { OET_TASKS } from "@/lib/oet/registry";
 import { isPerProfession } from "@/lib/oet/types";
-import { fractionToEstimate, gradeForScore, rangeMidpoint } from "@/lib/oet/scale";
+import { rangeMidpoint } from "@/lib/oet/scale";
+import { shownEstimate } from "@/lib/oet/productive-scale";
 import type { OetGrade } from "@/lib/oet/types";
 
 /**
@@ -96,9 +97,10 @@ export type AttemptScore = {
  *
  * A score is its position on the 0-500 scale: the midpoint of the estimated
  * range. Where an attempt has no stored range — possible on old rows, since
- * gradeEstimate is nullable — the raw fraction is put through the SAME
- * fractionToEstimate() the grader uses, so the two paths cannot disagree about
- * what a given performance is worth.
+ * gradeEstimate is nullable — or a range from before the RR-472 calibration, the
+ * attempt's own marks go through the SAME estimate the grader uses
+ * (productive-scale.ts), so the two paths cannot disagree about what a given
+ * performance is worth.
  */
 export function attemptScoreValue(a: AttemptScore): number {
   return rangeMidpoint([a.lo, a.hi]);
@@ -118,30 +120,16 @@ export type ExerciseRow = {
 
 /** Turn a stored attempt row into an AttemptScore, recomputing the letter. */
 export function toAttemptScore(a: {
+  subTest: OetSubTest;
+  feedback: unknown;
   gradeEstimate: unknown;
   pointsEarned: number;
   pointsMax: number;
   submittedAt: Date | null;
   updatedAt?: Date;
 }): AttemptScore {
-  const stored = (a.gradeEstimate ?? null) as { lo?: number; hi?: number } | null;
-  let lo: number;
-  let hi: number;
-  if (stored && typeof stored.lo === "number" && typeof stored.hi === "number") {
-    lo = stored.lo;
-    hi = stored.hi;
-  } else {
-    // No stored range. Derive one the same way the grader would, so this row is
-    // comparable with the others instead of being dropped from "best".
-    const frac = a.pointsMax > 0 ? a.pointsEarned / a.pointsMax : 0;
-    const est = fractionToEstimate(frac);
-    lo = est.lo;
-    hi = est.hi;
-  }
   return {
-    grade: gradeForScore(rangeMidpoint([lo, hi])),
-    lo,
-    hi,
+    ...shownEstimate(a),
     points: a.pointsEarned,
     max: a.pointsMax,
     at: a.submittedAt ?? a.updatedAt ?? new Date(0),
@@ -177,6 +165,8 @@ export async function listPool(
     select: {
       itemId: true,
       status: true,
+      subTest: true,
+      feedback: true,
       pointsEarned: true,
       pointsMax: true,
       gradeEstimate: true,

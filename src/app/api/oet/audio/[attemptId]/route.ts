@@ -1,21 +1,19 @@
 // Listening audio for an attempt. Serves the PRE-RENDERED file, and nothing else: the transcript (which carries the
 // answers) never reaches the client. Ownership-scoped to the requesting user's attempt.
 //
-// Pre-rendered audio is produced offline by scripts/render-audio.mts with Piper (free, local voices) and committed to
-// the repo; gate:audio proves every served Listening item has its file. RR-460: the runtime fallback to paid OpenAI TTS
-// for a script that was never rendered is REMOVED — no runtime TTS (network rule). A missing file is now an honest 503
-// and a log line, and gate:audio / scripts/gates/rr460.tsx keep it from shipping.
+// RR-472: the files are Edge neural voices rendered offline (scripts/audio/) and stored in a private Blob store; audio-store.ts
+// reads them. There is no runtime TTS (network rule, RR-460): a missing file is an honest 503 and a log line, and gate:audio
+// keeps an item without a rendered file from shipping.
 
 import { NextResponse } from "next/server";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPaidAccess } from "@/lib/billing/plans";
 import { isTasteActive } from "@/lib/billing/taste";
 import { unlockLabel } from "@/lib/billing/offer";
 import { prisma } from "@/lib/prisma";
-import { AUDIO_DIR, audioFileName, audioKey } from "@/lib/oet/audio";
+import { listeningKey } from "@/lib/oet/audio";
+import { storedClip } from "@/lib/oet/audio-store";
 import { serveAudio } from "@/lib/oet/serve-audio";
 import { listeningAudioPolicy } from "@/lib/oet/audio-policy";
 import { onePassDecision, PLAYED_ONCE_MESSAGE } from "@/lib/oet/one-pass";
@@ -29,21 +27,6 @@ const audioPayloadSchema = z.object({
   speakers: z.array(z.object({ role: z.string(), voice: z.string() })).optional(),
 });
 
-if (AUDIO_DIR !== "audio/oet") throw new Error(`AUDIO_DIR is ${AUDIO_DIR} but the audio route reads the literal "audio/oet"`);
-
-/** The rendered file for this script, or null if it was never rendered. */
-async function prerendered(payload: z.infer<typeof audioPayloadSchema>): Promise<Buffer | null> {
-  const key = audioKey(payload);
-  try {
-    // The literal "audio/oet" (= AUDIO_DIR, asserted below) is what lets the tracer narrow this read to that folder. With the imported
-    // constant it widened to the WHOLE project — scripts/, docs/, tests/, 23 MiB — and took this function to 254.33 MiB of Vercel's
-    // 250 MiB limit (S1–S6 PR, 31 Oct 2026). Measured in .next/server/app/api/oet/audio/[attemptId]/route.js.nft.json.
-    return await readFile(join(process.cwd(), "audio/oet", audioFileName(key)));
-  } catch {
-    return null;
-  }
-}
-
 export async function GET(
   _req: Request,
   ctx: { params: Promise<{ attemptId: string }> },
@@ -56,7 +39,7 @@ export async function GET(
 
   // Card-first: the audio IS the Listening content. Ownership alone used to be
   // enough, so a free account holding an attempt could stream the whole bank.
-  // Pre-rendering it with Piper removed the marginal cost, not the paywall.
+  // Pre-rendering it removed the marginal cost, not the paywall.
   // 48-hour taste (31 Oct 2026): an unpaid learner hears only the recordings of
   // a PRACTICE set the taste door opened, while the 48 hours run.
   const paid = hasPaidAccess(user);
@@ -92,7 +75,7 @@ export async function GET(
     return NextResponse.json({ ok: false, error: "Bad item" }, { status: 500 });
   }
 
-  const file = await prerendered(parsed.data);
+  const file = await storedClip(listeningKey(parsed.data, attempt.taskType));
   if (file) return serveAudio(file, _req, { noStore: onePass });
 
   console.error(`[oet.audio] no rendered file for item ${attempt.item.id} (${attempt.item.slug}) — no runtime TTS, 503`);

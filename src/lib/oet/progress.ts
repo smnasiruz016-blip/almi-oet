@@ -152,6 +152,7 @@ export async function buildProgress(
       taskType: true,
       pointsEarned: true,
       pointsMax: true,
+      feedback: true,
       gradeEstimate: true,
       submittedAt: true,
       updatedAt: true,

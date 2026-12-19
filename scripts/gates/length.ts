@@ -152,6 +152,7 @@ import { GEN_ITEMS } from "../seed/gen/index";
 // count the same way can import it WITHOUT running this gate. See words.ts.
 import { words } from "./words";
 import { textWords } from "./text-words";
+import { ITEMS as WRITING_DEC } from "../seed/gen/writing_dec";
 // The marker's own tokeniser, for the Listening findability check below: a
 // script says "twenty nineteen" where the answer reads "2019".
 import { normalize, normalizeTokens } from "../../src/lib/oet/tasks/objective";
@@ -277,9 +278,16 @@ const LEGACY_SHORT: string[] = [
 // The length rule lives in ./text-words.ts so that anything else needing the
 // same number reads the same code -- see that file for why.
 
+/** RR-472, 18 Dec 2026: the 48 update/request/discharge/transfer/advice tasks were commissioned at 550–800 words of case notes,
+ *  counting every space-separated piece: they measure 551–608 that way. This gate's word rule leaves out the bare dashes and
+ *  bullets, and the same 48 texts read 509–573, so their floor here is 500. House standards, not OET's. The older tasks keep
+ *  650–850: this names 48 slugs, it does not move their law. */
+const LAW_DEC_WRITING: [number, number] = [500, 800];
+const DEC_WRITING: ReadonlySet<string> = new Set(WRITING_DEC.map((i) => i.slug as string));
+
 /** Every way this item falls short of its law. Empty means it meets it. */
 function breaches(item: Item): string[] {
-  const law = LAW[item.taskType];
+  const law = DEC_WRITING.has(item.slug) ? LAW_DEC_WRITING : LAW[item.taskType];
   if (!law) return [];
   const out: string[] = [];
   const n = textWords(item);

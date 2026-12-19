@@ -21,7 +21,7 @@ import { unlockLabel } from "@/lib/billing/offer";
 import { isOwner } from "@/lib/auth/owner-check";
 import { prisma } from "@/lib/prisma";
 import { OET_HANDLERS } from "@/lib/oet/registry";
-import { fractionToEstimate } from "@/lib/oet/scale";
+import { estimateFor } from "@/lib/oet/productive-scale";
 import { transcribeAudio } from "@/lib/ai/openai";
 import { checkBeforeTranscription, checkBeforeGrading } from "@/lib/oet/substance";
 import { aiFeedbackBlockedByEmail } from "@/lib/billing/email-gate";
@@ -329,7 +329,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   // OET scores each sub-test independently on the 0–500 scale with an A–E grade.
-  const gradeEstimate = fractionToEstimate(run.fraction);
+  const gradeEstimate = estimateFor(attempt.subTest, run.fraction, run.feedback);
   const timeSpentSeconds =
     Number.isFinite(timeSpent) && timeSpent >= 0 ? Math.round(timeSpent) : 0;
 

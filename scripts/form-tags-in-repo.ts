@@ -21,8 +21,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** Forms 11–20 (RR-472) are declared in this list, which gen/index.ts lays over the items. */
+const OVERLAY = join(process.cwd(), "scripts", "content", "forms-11-20-2026-12-19.json");
+
 /** Distinct form tags declared anywhere in the seed source, sorted. */
-export function formTagsInRepo(dir = join(process.cwd(), "scripts", "seed", "gen")): string[] {
+export function formTagsInRepo(dir = join(process.cwd(), "scripts", "seed", "gen"), overlay = OVERLAY): string[] {
   const tags = new Set<string>();
   let names: string[] = [];
   try {
@@ -34,5 +37,6 @@ export function formTagsInRepo(dir = join(process.cwd(), "scripts", "seed", "gen
     const text = readFileSync(join(dir, name), "utf8");
     for (const m of text.matchAll(/"form":\s*"([^"]+)"/g)) tags.add(m[1]);
   }
+  if (names.length) for (const r of JSON.parse(readFileSync(overlay, "utf8")) as { form: string }[]) tags.add(r.form);
   return [...tags].sort();
 }

@@ -17,6 +17,7 @@
 
 import { z } from "zod";
 import { words } from "@/lib/oet/words";
+import { LETTER_TYPES } from "@/lib/oet/types";
 import { TRAIT_LEVELS, TRAIT_LEVEL_VALUE } from "@/lib/oet/trait-levels";
 import { getAnthropicClient, recordCost } from "@/lib/ai/anthropic-client";
 import { MODELS } from "@/lib/ai/models";
@@ -40,14 +41,19 @@ export const modelLetterSchema = z.object({
 });
 export type ModelLetter = z.infer<typeof modelLetterSchema>;
 
+/** RR-472 · short notes on how the model letter meets three of the six criteria. Shown after submit, next to the letter. */
+export const criterionNotesSchema = z.array(z.object({ criterion: z.string().min(1), note: z.string().min(1) })).min(1);
+export type CriterionNotes = z.infer<typeof criterionNotesSchema>;
+
 export const writingLetterPayloadSchema = z.object({
   caseNotes: z.string(),
   recipient: z.string(),
   taskInstruction: z.string(),
-  letterType: z.enum(["referral", "transfer", "discharge", "advice"]),
+  letterType: z.enum(LETTER_TYPES),
   wordMin: z.number().int().nonnegative(),
   wordMax: z.number().int().nonnegative(),
   modelLetter: modelLetterSchema.optional(),
+  criterionNotes: criterionNotesSchema.optional(),
 });
 export type WritingLetterPayload = z.infer<typeof writingLetterPayloadSchema>;
 
@@ -88,6 +94,8 @@ const LETTER_TYPE_HINT: Record<WritingLetterPayload["letterType"], string> = {
   transfer: "a transfer letter (handing over care, e.g. to another unit or facility)",
   discharge: "a discharge letter (handing over ongoing care after discharge)",
   advice: "a letter advising or informing a non-professional (e.g. the patient or a carer)",
+  update: "an update letter (reporting progress to the clinician who referred the patient or shares their care)",
+  request: "a request letter (asking another professional or organisation for one specific action that is not a referral)",
 };
 
 const SYSTEM = `You are an honest writing assessor for AlmiOET, an Occupational English Test (OET) practice tool for healthcare professionals.

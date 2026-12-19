@@ -1,100 +1,76 @@
-// Shared Listening-audio logic: how a script is split into speaker turns, which
-// voice each turn is spoken in, and the content key that names the pre-rendered
-// file on disk.
+// Shared audio logic: which words each clip speaks, in which Edge voice, and the content key that names the rendered file.
 //
-// This module is imported by BOTH the offline renderer (scripts/render-audio.ts)
-// and the runtime audio route. That is deliberate: the key is what connects a
-// rendered file to the request that wants it, so a second copy of this logic
-// would mean a silent cache miss (and a silent OpenAI bill) the moment the two
-// drifted apart.
+// RR-472 (Dec 2026): every clip is rendered OFFLINE with free Microsoft Edge neural voices (scripts/audio/) and stored in a
+// PRIVATE Vercel Blob store. Before that, Listening used two British Piper voices and shipped 141 MB inside the function.
+//
+// This module is imported by BOTH the offline planner (scripts/audio/plan.mts) and the runtime routes. That is deliberate:
+// the key is what connects a rendered file to the request that wants it, so a second copy of this logic would mean a silent
+// miss the moment the two drifted apart.
 
 import { createHash } from "node:crypto";
+import { EDGE_POOL, genderOf, listedVoice, type Accent, type Gender } from "@/lib/oet/edge-voices";
 
 export type DialogueSpeaker = { role: string; voice: string };
 
-/** The two locally-rendered Piper voices. Filenames, not paths — the renderer
- *  resolves them against the voice directory. */
-export const PIPER_FEMALE = "en_GB-alba-medium";
-export const PIPER_MALE = "en_GB-northern_english_male-medium";
+/** One spoken stretch in one voice. `rate` and `pitch` are Edge prosody values. */
+export type Segment = { voice: string; rate: string; pitch: string; text: string };
 
-/** Encoder settings baked into the key: change one and every file re-renders
- *  rather than silently serving audio that no longer matches the settings. */
-export const AUDIO_SAMPLE_RATE = 22050;
-// 48 → 40 on 31 Oct 2026. The 10 new Listening items (to 20 full tests) took audio/oet to 167.88 MiB against the
-// 155 MiB budget (gate:audio-budget). The audio route's measured trace without the audio is ~80–100 MiB, so 48 kbps
-// would have put the function at or past Vercel's 250 MiB limit, where the merge passes and the deploy fails. Mono
-// speech at 22.05 kHz stays clear at 40 kbps; every file re-renders, because this value is in the key.
-export const AUDIO_BITRATE_KBPS = 40;
+/** What the files are. Edge returns this format itself, so nothing is re-encoded. In the key: change it and every file
+ *  re-renders rather than silently serving audio that no longer matches. */
+export const AUDIO_FORMAT = "mp3-24khz-48kbps-mono";
+
+/** Silence between two turns, in MP3 frames of 24 ms (17 = 408 ms), so a consultation does not run together. */
+export const TURN_GAP_FRAMES = 17;
 
 /**
- * 🔴 HOW FAST THE VOICE SPEAKS — piper's --length-scale. IN THE KEY, AND THAT IS
- * THE WHOLE POINT OF THIS CONSTANT EXISTING HERE.
+ * 🔴 HOW FAST EACH LISTENING PART IS SPOKEN. IN THE KEY, through the segments.
  *
- * Measured 9 September 2026: at the renderer's default the 194 Listening items
- * came out at 210.9 words per minute — Part A 203.0, Part B 217.0, Part C 212.8,
- * total words over total seconds. That is not a speed anyone uses in a clinic or
- * a lecture, and it made every item far shorter than the exam's own audio while
- * every word law was met and every gate was green.
- *
- * The scripts were never the defect — the renderer was.
- *
- * ⚠️ AND THE NOMINAL FIGURE IS NOT THE STRETCH. Measured on 9 September at 1.30:
- * piper delivers about 0.63 of the nominal factor on the phonemes, and the 350ms
- * inter-turn gaps do not scale at all, so 1.30 lengthened the audio by ~1.18x, not
- * 1.30x. Every part landed just under its target together. 1.50 was chosen on the
- * criterion that survives a small sample: maximise the smallest clearance to a band
- * edge. It puts the rate near 160 words per minute, where clinical dialogue and
- * lecture delivery actually sit.
- * It lands all three parts inside the durations measured from a real paper, without
- * one word being rewritten.
- *
- * ⚠️ IT MUST STAY IN audioKey()'s MATERIAL. The comment above says a change to
- * the encoder settings must re-render rather than serve stale audio — and until
- * today this value was not among them. Change the speed with it left out and
- * every key, and therefore every filename, is unchanged: the renderer finds its
- * own cache, keeps the old fast audio for ever, and nothing errors, nothing goes
- * red, nothing tells anybody. It is in the key now, and tests/audio-key.test.ts
- * fails if it is taken out.
+ * Edge's default is faster than the exam's own recordings. These rates were chosen by measuring the rendered bank
+ * against the durations of a real paper (DURATION_BAND in scripts/gates/audio.ts). The scripts are never the lever.
  */
-export const AUDIO_LENGTH_SCALE = 1.5;
+export const LISTENING_RATE: Record<string, string> = {
+  LISTENING_PART_A: "-8%",
+  LISTENING_PART_B: "-20%",
+  LISTENING_PART_C: "-8%",
+};
 
-// Voice names come from the seed data, which was authored against OpenAI's
-// catalogue. We only need the presented gender to choose between two Piper
-// voices; anything unrecognised falls to the male voice deterministically.
+// Voice names in the seed were authored against OpenAI's catalogue. Only the presented gender is read from them; anything
+// unrecognised is male, deterministically.
 const FEMALE_VOICES = new Set(["alloy", "aria", "nova", "shimmer", "coral", "sage", "fable"]);
 
-function presentedGender(voice: string): "F" | "M" {
+function presentedGender(voice: string): Gender {
   return FEMALE_VOICES.has(voice.toLowerCase()) ? "F" : "M";
 }
 
-/** Map each distinct script voice to a Piper voice.
- *
- *  Gender is honoured where it can be, but DISTINCTNESS WINS. Several Part A
- *  consultations pair two same-gender voices (Clinician=alloy with Patient=aria);
- *  mapping both to the female voice would render the whole consultation in one
- *  voice, and in Part A the voice change is what tells the candidate who is
- *  speaking. So when a second speaker would collide with the first, it flips.
- *  With only two voices available that trade is unavoidable — the renderer
- *  reports every flip so the mismatch is known rather than discovered. */
-export function planVoices(speakers: DialogueSpeaker[]): {
-  plan: Map<string, string>;
-  flipped: string[];
-} {
+/** Ten slots: three Australian, three British, three American, one of the others. OET says its recordings use a range of
+ *  accents, mainly Australian, British and American; this is that mix. gate:audio measures the result. */
+const ACCENT_SLOTS: (Accent | "other")[] = ["en-AU", "en-GB", "en-US", "en-AU", "en-GB", "en-US", "en-AU", "en-GB", "en-US", "other"];
+const OTHER_ACCENTS: Accent[] = ["en-NZ", "en-IE", "en-CA", "en-ZA"];
+
+const bytesOf = (s: string) => createHash("sha256").update(s, "utf8").digest();
+
+/** A voice for each declared speaker: the gender the script declares, an accent drawn from the script's own hash, and never
+ *  the same voice twice in one recording — in Part A the voice change is what tells the candidate who is speaking. */
+export function planVoices(script: string, speakers: DialogueSpeaker[]): Map<string, string> {
+  const h = bytesOf(script);
   const plan = new Map<string, string>();
-  const used = new Set<string>();
-  const flipped: string[] = [];
-  for (const s of speakers) {
-    if (plan.has(s.voice)) continue;
-    const wanted = presentedGender(s.voice) === "F" ? PIPER_FEMALE : PIPER_MALE;
-    let chosen = wanted;
-    if (used.has(wanted) && used.size < 2) {
-      chosen = wanted === PIPER_FEMALE ? PIPER_MALE : PIPER_FEMALE;
-      flipped.push(`${s.role} (${s.voice})`);
+  speakers.forEach((s, i) => {
+    if (plan.has(s.voice)) return;
+    const gender = presentedGender(s.voice);
+    // Walk the slots from this speaker's own starting point until a voice nobody in this recording has yet.
+    for (let step = 0; step < ACCENT_SLOTS.length; step++) {
+      const slot = ACCENT_SLOTS[(h[i * 3] + step) % ACCENT_SLOTS.length];
+      const accent = slot === "other" ? OTHER_ACCENTS[h[i * 3 + 1] % OTHER_ACCENTS.length] : slot;
+      const pool = EDGE_POOL[accent][gender];
+      const voice = pool[h[i * 3 + 2] % pool.length];
+      if (![...plan.values()].includes(voice)) {
+        plan.set(s.voice, voice);
+        return;
+      }
     }
-    plan.set(s.voice, chosen);
-    used.add(chosen);
-  }
-  return { plan, flipped };
+    throw new Error("no distinct voice left for a speaker");
+  });
+  return plan;
 }
 
 /** Split a labelled script ("Clinician: … Patient: …") into ordered segments,
@@ -146,8 +122,8 @@ export function splitDialogue(
  * flag today: the rota" does not — it is over four words. A clock time
  * ("at 14:00") is untouched because it is not at position 0.
  *
- * Shared by the offline renderer and the on-demand OpenAI fallback, because a
- * second copy of this rule would mean the two paths speak different words.
+ * Shared by every caller, because a second copy of this rule would mean two paths
+ * speak different words.
  */
 export function stripLeadingLabel(script: string): string {
   return script.replace(/^\s*([^\s:][^:\n]{0,39}):\s+/, (whole, label: string) => {
@@ -163,44 +139,73 @@ export type ListeningAudioPayload = {
   speakers?: DialogueSpeaker[];
 };
 
-/** The Piper-voiced segments an item renders to, in playback order. A script
- *  that cannot be split (or has one speaker) is one segment in that speaker's
- *  voice — the same fallback the on-demand path takes — with its leading label
- *  removed, because the fallback used to speak it. See stripLeadingLabel. */
-export function segmentsFor(payload: ListeningAudioPayload): { piperVoice: string; text: string }[] {
-  const speakers = payload.speakers ?? [];
-  const { plan } = planVoices(speakers);
-  const fallback = plan.get(speakers[0]?.voice ?? "") ?? PIPER_MALE;
+/** The segments a Listening item renders to, in playback order. A script that cannot be split (or has one speaker) is one
+ *  segment in that speaker's voice, with its leading label removed. See stripLeadingLabel. */
+export function segmentsFor(payload: ListeningAudioPayload, taskType: string): Segment[] {
+  const rate = LISTENING_RATE[taskType];
+  if (!rate) throw new Error(`no speaking rate for ${taskType}`);
+  const speakers = payload.speakers?.length ? payload.speakers : [{ role: "Speaker", voice: "onyx" }];
+  const plan = planVoices(payload.audioScript, speakers);
+  const first = plan.get(speakers[0].voice)!;
   const split = splitDialogue(payload.audioScript, speakers);
-  if (split.length < 2) return [{ piperVoice: fallback, text: stripLeadingLabel(payload.audioScript) }];
-  return split.map((s) => ({ piperVoice: plan.get(s.voice) ?? fallback, text: s.text }));
+  if (split.length < 2) return [{ voice: first, rate, pitch: "+0Hz", text: stripLeadingLabel(payload.audioScript) }];
+  return split.map((s) => ({ voice: plan.get(s.voice) ?? first, rate, pitch: "+0Hz", text: s.text }));
 }
 
-/** Content key naming the rendered file. Derived from the script and the exact
- *  voices/encoder it was rendered with, so any change to either misses the cache
- *  and re-renders instead of serving stale audio. Stable across environments —
- *  it never touches the database id, which differs per environment. */
-export function audioKey(payload: ListeningAudioPayload): string {
-  const segments = segmentsFor(payload);
+/** Content key naming a rendered file: the exact words, voices, prosody, format and gap. Any change to any of them misses
+ *  the stored file and has to be rendered again. Stable across environments — it never touches a database id. */
+export function clipKey(segments: Segment[]): string {
   const material = JSON.stringify({
-    // v2 · lengthScale joined the material on 9 September 2026. The bump is not
-    // decoration: it makes the change to the material's SHAPE explicit, and it
-    // would still move every key even if a future value of lengthScale happened
-    // to serialise the same as the old absence of it.
-    v: 2,
-    rate: AUDIO_SAMPLE_RATE,
-    kbps: AUDIO_BITRATE_KBPS,
-    lengthScale: AUDIO_LENGTH_SCALE,
-    segments: segments.map((s) => [s.piperVoice, s.text]),
+    v: 3,
+    engine: "edge",
+    format: AUDIO_FORMAT,
+    gapFrames: TURN_GAP_FRAMES,
+    segments: segments.map((s) => [s.voice, s.rate, s.pitch, s.text]),
   });
-  return createHash("sha256").update(material, "utf8").digest("hex").slice(0, 16);
+  return createHash("sha256").update(material, "utf8").digest("hex").slice(0, 24);
 }
 
-/** Repo-relative directory holding rendered audio. NOT under public/ — these
- *  files are paid content whose transcript carries the answers, so they are
- *  served only through the ownership-scoped route. */
-export const AUDIO_DIR = "audio/oet";
+export const listeningKey = (payload: ListeningAudioPayload, taskType: string): string => clipKey(segmentsFor(payload, taskType));
 
-export function audioFileName(key: string): string {
-  return `${key}.mp3`;
+// ── Speaking: the patient's lines, and the model role-play ───────────────────
+
+export type PatientVoice = { voice: string; rate: string; pitch: string };
+export type PatientLine = { text: string; tone: string; speaker: string; after: number | null; label: string | null };
+export type PatientScript = { voice: PatientVoice; childVoice: PatientVoice | null; lines: PatientLine[] };
+
+/** One patient line is one clip. `tone` is a label for people: it is never sent to the voice. */
+export function patientSegment(script: Pick<PatientScript, "voice" | "childVoice">, line: PatientLine): Segment {
+  const v = line.speaker === "child" && script.childVoice ? script.childVoice : script.voice;
+  return { voice: listedVoice(v.voice), rate: v.rate, pitch: v.pitch, text: line.text };
 }
+
+export const patientLineKey = (script: Pick<PatientScript, "voice" | "childVoice">, line: PatientLine): string =>
+  clipKey([patientSegment(script, line)]);
+
+/** The professional's voice in a model role-play: the other gender from the patient's and another accent, so the two are
+ *  never confused. Drawn from the words themselves, so it needs no stored choice. */
+export function candidateVoice(patientVoice: string, turns: { who: string; text: string }[]): string {
+  const h = bytesOf(turns.map((t) => t.text).join("\n"));
+  const gender: Gender = genderOf(patientVoice) === "F" ? "M" : "F";
+  const accents = (["en-AU", "en-GB", "en-US"] as Accent[]).filter((a) => !patientVoice.startsWith(a));
+  const pool = EDGE_POOL[accents[h[0] % accents.length]][gender];
+  return pool[h[1] % pool.length];
+}
+
+export function modelSegments(script: Pick<PatientScript, "voice">, turns: { who: string; text: string }[]): Segment[] {
+  const patient = listedVoice(script.voice.voice);
+  const candidate = candidateVoice(patient, turns);
+  return turns.map((t) =>
+    t.who === "C"
+      ? { voice: candidate, rate: "+0%", pitch: "+0Hz", text: t.text }
+      : { voice: patient, rate: script.voice.rate, pitch: script.voice.pitch, text: t.text },
+  );
+}
+
+export const modelKey = (script: Pick<PatientScript, "voice">, turns: { who: string; text: string }[]): string =>
+  clipKey(modelSegments(script, turns));
+
+/** Where a clip lives in the store. The store is PRIVATE: these files are paid content, served only through the
+ *  ownership-scoped routes. */
+export const AUDIO_PREFIX = "oet/";
+export const audioPath = (key: string): string => `${AUDIO_PREFIX}${key}.mp3`;

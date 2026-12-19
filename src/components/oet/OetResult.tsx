@@ -8,6 +8,7 @@ import type { OetAttempt, OetItem } from "@prisma/client";
 import type { TaskDef } from "@/lib/oet/registry";
 import { SUBTEST_LABEL } from "@/lib/oet/types";
 import type { GradeEstimate as GradeEstimateValue } from "@/lib/oet/scale";
+import { shownEstimate } from "@/lib/oet/productive-scale";
 import { GradeEstimate, ESTIMATE_DISCLAIMER } from "@/components/oet/GradeEstimate";
 import { buildObjectiveReview } from "@/lib/oet/review";
 import { ModelAnswer } from "@/components/oet/ModelAnswer";
@@ -172,7 +173,7 @@ export function OetResult({
   mode?: "MOCK" | "PRACTICE_SET" | null;
 }) {
   const inMock = variant === "step" && mode === "MOCK";
-  const estimate = (attempt.gradeEstimate as GradeEstimateValue | null) ?? null;
+  const estimate: GradeEstimateValue | null = attempt.gradeEstimate === null ? null : shownEstimate(attempt);
   const feedback = (attempt.feedback as AnyFeedback) ?? null;
 
   return (
@@ -212,7 +213,7 @@ export function OetResult({
       )}
 
       {/* B2/B3: the model letter / model role-play — after the attempt; in a MOCK it waits for the final review, like the answers */}
-      {!inMock && <ModelAnswer item={item} locked={modelLocked} />}
+      {!inMock && <ModelAnswer item={item} attemptId={attempt.id} locked={modelLocked} />}
 
       {variant === "single" && (
         <>
