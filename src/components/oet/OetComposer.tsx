@@ -58,7 +58,7 @@ function useSubmit(attemptId: string) {
       return false;
     }
   }
-  return { submit, submitting, error };
+  return { submit, submitting, error, clearError: () => setError(null) };
 }
 
 // ---- RR-460 · drafts and the away choice ------------------------------------
@@ -228,6 +228,56 @@ function Countdown({ secondsLeft, label }: { secondsLeft: number; label: string 
 // (PAST_DEADLINE), a dead end. A section that ran out while the learner was AWAY is never submitted for them: they get
 // the explicit choice in AwayChoice.
 const TIME_UP_NOTE = `${CLOCK_COPY.timeUp}. Your answers so far are being submitted.`;
+
+// RR-465 · WRITING AT ZERO, ON THE PAGE, UNDER THE REAL-WORDS MINIMUM. Before, the screen sent the letter anyway, the
+// server refused it (substance.ts), and the page then said "being submitted" AND "while you were away" at once — both
+// untrue. Now nothing is sent below the minimum, the screen says so, and offers "Try again" (a fresh clock).
+// A letter at or above the minimum is still submitted at zero; if that submit fails, the screen says it was not
+// submitted and offers both choices. "While you were away" belongs ONLY to a deadline that passed while the page was
+// closed (decided on load).
+const TIME_UP_UNDER_FLOOR =
+  `Time is up: at least ${MIN_LETTER_WORDS} words are needed for feedback, so nothing was submitted.`;
+const TIME_UP_NOT_SENT = `${CLOCK_COPY.timeUp}. Your letter was not submitted.`;
+const TRY_AGAIN = "Try again";
+// RR-467 · READING AT ZERO, ON THE PAGE, WHEN THE SCREEN'S OWN SUBMIT FAILS. Before, the page kept saying "being
+// submitted" with the error under it. "Being submitted" is shown only while that submit is in flight.
+const TIME_UP_ANSWERS_NOT_SENT = `${CLOCK_COPY.timeUp}. Your answers were not submitted.`;
+
+/** Shown when the Writing clock reached zero while the learner was ON the page and nothing was (or could be)
+ *  submitted. Never uses the away wording. */
+function TimeUpChoice({
+  message,
+  onTryAgain,
+  onSubmitWhatIHad,
+  busy,
+}: {
+  message: string;
+  onTryAgain: () => void;
+  onSubmitWhatIHad?: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div data-testid="clock-time-up" role="alert" className="space-y-3 rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-4">
+      <p className="text-sm font-semibold text-almi-ink">{message}</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" data-testid="clock-try-again" onClick={onTryAgain} disabled={busy} className={SUBMIT_BTN}>
+          {TRY_AGAIN}
+        </button>
+        {onSubmitWhatIHad && (
+          <button
+            type="button"
+            data-testid="clock-submit-what-i-had"
+            onClick={onSubmitWhatIHad}
+            disabled={busy}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-almi-ink/20 px-6 py-3 text-sm font-semibold text-almi-ink hover:border-almi-coral disabled:opacity-60"
+          >
+            {CLOCK_COPY.submitWhatIHad}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 // ---- Shared question types (sanitized — no answer keys) ----
 type Option = { id: string; text: string };
@@ -783,10 +833,19 @@ function ReadingComposer({
           onStartAgain={() => void startAgain()}
         />
       )}
-      {expired && !away && (
+      {expired && !away && !error && (
         <p className="rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-3 text-sm font-semibold text-almi-ink">
           {TIME_UP_NOTE}
         </p>
+      )}
+      {/* RR-467: the screen's own submit at zero failed → say so, and "Try again" sends the same answers again (the
+          learner's explicit choice, accepted past the deadline). Never "being submitted", never the away wording. */}
+      {expired && !away && error && (
+        <TimeUpChoice
+          busy={submitting}
+          message={TIME_UP_ANSWERS_NOT_SENT}
+          onTryAgain={() => void submit({ answers: readDraft<Record<string, string>>(attemptId) ?? answers }, "chosen")}
+        />
       )}
 
       <HighlightableTexts texts={texts} />
@@ -824,7 +883,7 @@ function ReadingComposer({
 const WRITING_T = { readingSeconds: TIMING.writingReadingSeconds, writingSeconds: TIMING.writingWritingSeconds };
 
 function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; prompt: string; payload: unknown }) {
-  const { submit, submitting, error } = useSubmit(attemptId);
+  const { submit, submitting, error, clearError } = useSubmit(attemptId);
   const [text, setTextState] = useState("");
   // RR-460: the letter is kept in this browser as it is written, for "Submit what I had" after a reload.
   const setText = (v: string) => {
@@ -866,10 +925,17 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
   const reading = clock.phase === "reading";
   const expired = startedAtMs !== null && clock.over;
   const tooShort = words < MIN_LETTER_WORDS;
+  // RR-465: zero on the page below the real-words minimum → nothing is sent (the server would refuse it).
+  const [shortAtZero, setShortAtZero] = useState(false);
   useEffect(() => {
     if (!expired || away || autoSent.current) return;
     autoSent.current = true;
-    void submit({ text: readDraft<string>(attemptId) ?? text }, "auto");
+    const letter = readDraft<string>(attemptId) ?? text;
+    if (countWords(letter) < MIN_LETTER_WORDS) {
+      setShortAtZero(true);
+      return;
+    }
+    void submit({ text: letter }, "auto");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expired, away]);
   function startAgain() {
@@ -884,6 +950,8 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
     setStartedAtMs(start);
     setNowMs(start);
     setAway(false);
+    setShortAtZero(false);
+    clearError();
     autoSent.current = false;
   }
 
@@ -917,13 +985,21 @@ function WritingComposer({ attemptId, prompt, payload }: { attemptId: string; pr
       {expired && away && (
         <AwayChoice busy={submitting} onSubmitWhatIHad={() => void submit({ text }, "chosen")} onStartAgain={startAgain} />
       )}
-      {expired && !away && (
+      {expired && !away && !shortAtZero && !error && (
         <p className="rounded-xl border border-almi-coral/40 bg-almi-coral/10 px-4 py-3 text-sm font-semibold text-almi-ink">
           {TIME_UP_NOTE}
         </p>
       )}
-      {expired && !away && error && (
-        <AwayChoice busy={submitting} onSubmitWhatIHad={() => void submit({ text }, "chosen")} onStartAgain={startAgain} />
+      {expired && !away && shortAtZero && (
+        <TimeUpChoice busy={submitting} message={TIME_UP_UNDER_FLOOR} onTryAgain={startAgain} />
+      )}
+      {expired && !away && !shortAtZero && error && (
+        <TimeUpChoice
+          busy={submitting}
+          message={TIME_UP_NOT_SENT}
+          onTryAgain={startAgain}
+          onSubmitWhatIHad={() => void submit({ text }, "chosen")}
+        />
       )}
       {p.caseNotes && (
         <div className="rounded-xl border border-almi-bg-peach bg-almi-paper p-4">
