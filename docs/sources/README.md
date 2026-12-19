@@ -34,6 +34,7 @@ The gate parses this table. One row per source. Columns are fixed.
 | Listening Part A: the complete guide (heard once; 30 seconds to read the notes; questions in order) | Occupational English Test | 2026-10-31 | https://oet.com/en-us/post/listening-part-a-the-complete-guide |
 | Listening Part C: the complete guide (90 seconds to read the questions; answered in order) | Occupational English Test | 2026-10-31 | https://oet.com/en-us/post/listening-part-c-the-complete-guide |
 | Reading Part C: the complete guide (questions follow the order of the text) | Occupational English Test | 2026-10-31 | https://oet.com/en-us/post/reading-part-c-the-complete-guide |
+| Speaking and Writing sample booklets (38 graded samples, one overall grade each; only the grades are recorded here, never the text) | Occupational English Test | 2026-12-19 | https://oet.com/post/speaking-writing-sample-booklets |
 
 ### Understanding OET scores
 

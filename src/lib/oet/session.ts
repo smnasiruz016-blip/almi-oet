@@ -18,6 +18,7 @@ import type { OetDifficulty, OetProfession, OetSubTest, OetTaskType } from "@pri
 import { prisma } from "@/lib/prisma";
 import { OET_TASKS, MOCK_PLAN, OET_HANDLERS } from "@/lib/oet/registry";
 import { fractionToEstimate, type GradeEstimate } from "@/lib/oet/scale";
+import { isProductive, meanEstimate, shownEstimate } from "@/lib/oet/productive-scale";
 import { isPerProfession } from "@/lib/oet/types";
 import { poolWhere } from "@/lib/oet/pool";
 import { attemptDeadline, isPastDeadline, mockStepDeadline } from "@/lib/oet/deadline";
@@ -431,9 +432,11 @@ export async function advanceSession(sessionId: string, userId: string): Promise
 /** Aggregate independent per-sub-test grade estimates from a session's scored
  *  attempts. OET scores each sub-test on its own 0–500 scale; we average the
  *  performance fractions within a sub-test, then map to one honest estimate.
+ *  Writing and Speaking average the estimates of their attempts instead (RR-472):
+ *  their scale is calibrated per attempt, and a mock must say what its parts say.
  *  No composite/overall is ever produced. */
 export function aggregateSession(
-  attempts: { subTest: OetSubTest; status: string; pointsEarned: number; pointsMax: number }[],
+  attempts: { subTest: OetSubTest; status: string; pointsEarned: number; pointsMax: number; gradeEstimate: unknown; feedback: unknown }[],
 ): Record<OetSubTest, GradeEstimate | null> {
   const fractionsBySubTest: Partial<Record<OetSubTest, number[]>> = {};
   for (const a of attempts) {
@@ -447,6 +450,10 @@ export function aggregateSession(
     SPEAKING: null,
   };
   for (const subTest of Object.keys(fractionsBySubTest) as OetSubTest[]) {
+    if (isProductive(subTest)) {
+      out[subTest] = meanEstimate(attempts.filter((a) => a.status === "SCORED" && a.subTest === subTest).map(shownEstimate));
+      continue;
+    }
     const fractions = fractionsBySubTest[subTest]!;
     const avg = fractions.reduce((s, f) => s + f, 0) / fractions.length;
     out[subTest] = fractionToEstimate(avg);

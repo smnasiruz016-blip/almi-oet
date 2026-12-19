@@ -5,7 +5,8 @@ import Link from "next/link";
 import { OET_TASKS } from "@/lib/oet/registry";
 import { SUBTEST_LABEL } from "@/lib/oet/types";
 import { PROFESSION_LIST } from "@/lib/oet/professions";
-import { BELOW_PUBLISHED_BANDS, formatRange, fractionToEstimate } from "@/lib/oet/scale";
+import { BELOW_PUBLISHED_BANDS, formatRange } from "@/lib/oet/scale";
+import { estimateFor } from "@/lib/oet/productive-scale";
 import type { OetSubTest } from "@prisma/client";
 import { TestimonialsSection } from "@/components/reviews/TestimonialsSection";
 import { GlobalHeader } from "@/components/GlobalHeader";
@@ -115,22 +116,23 @@ const faqJsonLd = {
 // with no gate able to see it. That is the same failure as a comment claiming a
 // number is verified: a copy that looks authoritative and answers to nothing.
 //
-// Now each row is whatever fractionToEstimate() actually returns for its fraction.
-// The fractions were chosen so the RENDERED PAGE IS UNCHANGED by this edit:
+// Now each row is whatever the engine actually returns for its fraction. Writing and Speaking use
+// the scale calibrated in RR-472 (productive-scale.ts), so a typical practice mark is shown for each:
 //
-//     0.85 → [350, 450] midpoint 400 → Grade B    ("350–450 · B")
-//     0.75 → [280, 400] midpoint 340 → Grade C+   ("280–400 · C+")
+//     Listening / Reading 0.85 → [350, 450] → Grade B
+//     Writing             0.50 → [220, 340] → Grade C
+//     Speaking            0.60 → [320, 440] → Grade B
 //
 // If the engine changes, this card changes with it. That is the point.
-const SAMPLE_FRACTIONS: { name: string; fraction: number }[] = [
-  { name: "Listening", fraction: 0.85 },
-  { name: "Reading", fraction: 0.85 },
-  { name: "Writing", fraction: 0.75 },
-  { name: "Speaking", fraction: 0.85 },
+const SAMPLE_FRACTIONS: { name: string; subTest: OetSubTest; fraction: number }[] = [
+  { name: "Listening", subTest: "LISTENING", fraction: 0.85 },
+  { name: "Reading", subTest: "READING", fraction: 0.85 },
+  { name: "Writing", subTest: "WRITING", fraction: 0.5 },
+  { name: "Speaking", subTest: "SPEAKING", fraction: 0.6 },
 ];
 
-const SAMPLE = SAMPLE_FRACTIONS.map(({ name, fraction }) => {
-  const estimate = fractionToEstimate(fraction);
+const SAMPLE = SAMPLE_FRACTIONS.map(({ name, subTest, fraction }) => {
+  const estimate = estimateFor(subTest, fraction, null);
   return {
     name,
     range: formatRange([estimate.lo, estimate.hi]),

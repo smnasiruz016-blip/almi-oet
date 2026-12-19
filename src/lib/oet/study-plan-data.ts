@@ -16,7 +16,7 @@ export async function scoreHistory(userId: string): Promise<ScoreHistory> {
         where: { userId, subTest, status: "SCORED" },
         orderBy: { submittedAt: "desc" },
         take: CHART_POINTS,
-        select: { pointsEarned: true, pointsMax: true, gradeEstimate: true, submittedAt: true, updatedAt: true },
+        select: { subTest: true, feedback: true, pointsEarned: true, pointsMax: true, gradeEstimate: true, submittedAt: true, updatedAt: true },
       }),
     ),
   );
