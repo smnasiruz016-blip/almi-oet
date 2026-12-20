@@ -35,7 +35,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { buildProgress } from "@/lib/oet/progress";
 import { formatDateUTC } from "@/lib/format-date";
-import { BELOW_PUBLISHED_BANDS, OET_BENCHMARK_B, formatRange } from "@/lib/oet/scale";
+import { gradeText, OET_BENCHMARK_B, formatRange } from "@/lib/oet/scale";
 
 export const dynamic = "force-dynamic";
 
@@ -82,7 +82,7 @@ export default async function AdminLearnerProgressPage({
               {/* The SAME value the learner sees — recomputed, never the stored letter. */}
               <span data-testid="admin-progress-grade" className="text-sm font-bold text-almi-coral-deep">
                 {c.latest
-                  ? (c.latest.grade ? `Grade ${c.latest.grade}` : BELOW_PUBLISHED_BANDS)
+                  ? gradeText(c.latest)
                   : "Not practised yet"}
               </span>
             </div>
@@ -118,7 +118,7 @@ export default async function AdminLearnerProgressPage({
                   {r.score ? (
                     <>
                       {formatRange([r.score.lo, r.score.hi])} ·{" "}
-                      {r.score.grade ? `Grade ${r.score.grade}` : BELOW_PUBLISHED_BANDS}
+                      {gradeText(r.score)}
                     </>
                   ) : (
                     <>scored before estimates were recorded</>

@@ -20,10 +20,11 @@
 import {
   BELOW_PUBLISHED_BANDS,
   formatRange,
-  gradeForScore,
+  gradeForRange,
+  gradeText,
+  isBetween,
   OET_BENCHMARK_B,
-  rangeMidpoint,
-  readinessBand,
+  readinessForRange,
 } from "@/lib/oet/scale";
 import type { GradeEstimate as GradeEstimateValue } from "@/lib/oet/scale";
 
@@ -53,7 +54,7 @@ export function GradeEstimate({
   // readinessBand() has existed since it was written and nothing called it. It
   // reads the MIDPOINT, not the optimistic end, and distinguishes four states
   // instead of two.
-  const band = readinessBand(rangeMidpoint([estimate.lo, estimate.hi]));
+  const band = readinessForRange(estimate.lo, estimate.hi);
 
   // 🔴 THE LETTER IS RECOMPUTED FROM THE RANGE, NOT READ FROM THE STORED ROW.
   //
@@ -68,14 +69,15 @@ export function GradeEstimate({
   // recomputing it here is exactly reproducible and can never disagree with a
   // freshly-scored row. It only differs where the stored letter is stale — which
   // is the whole point. The stored value is left alone; nothing is migrated.
-  const displayGrade = gradeForScore(rangeMidpoint([estimate.lo, estimate.hi]));
+  const displayGrade = gradeForRange(estimate.lo, estimate.hi);
+  const between = isBetween(estimate.lo, estimate.hi);
   return (
     <div className="rounded-xl border border-almi-bg-peach bg-almi-paper px-4 py-3">
       <div className="flex items-baseline justify-between gap-3">
         <p className="text-sm font-semibold text-almi-ink">{label}</p>
         {displayGrade ? (
           <span className="rounded-full bg-almi-coral/10 px-2.5 py-0.5 text-sm font-bold text-almi-coral-deep">
-            Grade {displayGrade}
+            {gradeText(estimate)}
           </span>
         ) : (
           <span className="rounded-full bg-almi-bg-peach px-2.5 py-0.5 text-xs font-semibold text-almi-text-muted">
@@ -91,6 +93,12 @@ export function GradeEstimate({
           OET&apos;s published scoring document lists bands down to 200 only. Below that it
           publishes no range, so we show the estimated score and no letter rather than one
           we cannot point at a source for.
+        </p>
+      )}
+      {between && (
+        <p data-between-cplus-b className="mt-1 text-xs text-almi-text">
+          At this score our marker cannot tell a C+ from a B, so we do not show you a B. Treat it as not yet a
+          safe B. A real result can also be lower.
         </p>
       )}
       <p className="mt-1 text-xs text-almi-text-muted">

@@ -48,7 +48,7 @@ import type { OetProfession, OetSubTest, OetTaskType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { OET_TASKS } from "@/lib/oet/registry";
 import { SUBTEST_LABEL } from "@/lib/oet/types";
-import { readinessBand, type ReadinessBand } from "@/lib/oet/scale";
+import { readinessForRange, type ReadinessBand } from "@/lib/oet/scale";
 import {
   attemptScoreValue,
   completedCounts,
@@ -137,7 +137,7 @@ export async function buildProgress(
       total: types.reduce((n, t) => n + (totals[t] ?? 0), 0),
       done: types.reduce((n, t) => n + (done[t] ?? 0), 0),
       latest,
-      band: latest ? readinessBand(attemptScoreValue(latest)) : null,
+      band: latest ? readinessForRange(latest.lo, latest.hi) : null,
     };
   });
 

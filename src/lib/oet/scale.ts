@@ -214,6 +214,26 @@ export function cefrHint(score: number): "B2" | "C1" | "C2" | null {
   return null;
 }
 
+// RR-472b · "BETWEEN C+ AND B". Our marker cannot always tell these two grades apart, and C+ against B is the line many regulators
+// draw. Where it cannot, the estimate is exactly this range, the two published bands together, and no single letter is shown.
+export const BETWEEN_CPLUS_B: Range = [300, 440];
+export const BETWEEN_TEXT = "Estimate between C+ and B";
+export const isBetween = (lo: number, hi: number): boolean => lo === BETWEEN_CPLUS_B[0] && hi === BETWEEN_CPLUS_B[1];
+
+/** The letter for a range: its midpoint's grade, except that "between C+ and B" never counts as a B. */
+export const gradeForRange = (lo: number, hi: number): OetGrade | null => (isBetween(lo, hi) ? "C+" : gradeForScore(rangeMidpoint([lo, hi])));
+
+/** What a screen prints for an estimate. The ONE place that turns a range into words, so no screen can print a bare B for the band. */
+export function gradeText({ lo, hi }: { lo: number; hi: number }): string {
+  if (isBetween(lo, hi)) return BETWEEN_TEXT;
+  const grade = gradeForRange(lo, hi);
+  return grade ? `Grade ${grade}` : BELOW_PUBLISHED_BANDS;
+}
+
+/** readinessBand() for a range: between C+ and B is not yet "at" the B benchmark. */
+export const readinessForRange = (lo: number, hi: number): ReadinessBand =>
+  isBetween(lo, hi) ? "Approaching benchmark" : readinessBand(rangeMidpoint([lo, hi]));
+
 /** Honest readiness label relative to the common Grade B (350) benchmark.
  *  A label for orientation, never a number we'd defend as an OET score. */
 export type ReadinessBand =

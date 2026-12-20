@@ -2,8 +2,8 @@
 //
 // The candidate plays their professional role in a patient consultation (two
 // role-plays per test). We grade a TRANSCRIPT of what they said — never accent or
-// audio quality. An AI rater returns qualitative TRAIT levels against the OET
-// speaking criteria, in TWO bands:
+// audio quality. An AI rater collects evidence, then marks each OET speaking
+// criterion (criteria.ts), in TWO bands:
 //
 //   Linguistic criteria       — intelligibility, fluency, appropriateness of
 //                                language, resources of grammar & expression.
@@ -16,14 +16,13 @@
 // patient's concern, and judges whether the candidate addressed that concern,
 // built rapport and structured the consultation.
 //
-// Structured output is validated with Zod AFTER parsing (the Anthropic
-// structured-output endpoint rejects min/max/items).
+// The AI call itself, and why its answer is always readable: mark.ts.
 
 import { z } from "zod";
 import { words } from "@/lib/oet/words";
-import { TRAIT_LEVELS, TRAIT_LEVEL_VALUE } from "@/lib/oet/trait-levels";
-import { getAnthropicClient, recordCost } from "@/lib/ai/anthropic-client";
-import { MODELS } from "@/lib/ai/models";
+import { TRAIT_LEVELS } from "@/lib/oet/trait-levels";
+import { levelsOf, pointsOf, speakingFraction, SPEAKING_CRITERIA, SPEAKING_POINTS } from "@/lib/oet/criteria";
+import { askMarker, closing, integer, languageEvidence, list, marksSchema, MARKING_RULES, obj, oneOf, text } from "@/lib/oet/tasks/mark";
 import { professionGrading, professionHeading } from "@/lib/oet/profession-grading";
 
 /** B3 (30 Oct 2026) · an original model role-play for the card, with how each card task is covered — optional: most cards have none yet.
@@ -70,6 +69,7 @@ export const speakingFeedbackSchema = z.object({
   providingStructure: TRAIT,
   informationGathering: TRAIT,
   informationGiving: TRAIT,
+  marks: z.record(z.string(), z.number()).optional(), // RR-472b: the mark behind each word; absent on older results
   strengths: z.array(z.string()),
   improvements: z.array(z.string()),
   overallComment: z.string(),
@@ -84,62 +84,59 @@ export type AiScore = {
   telemetry: { aiModel: string; costCents: number; latencyMs: number };
 };
 
-const POINTS_MAX = 27; // 9 criteria × 3 trait levels
-// The level values are shared with Writing — see src/lib/oet/trait-levels.ts
-// for why they are not defined here any more.
-const LEVEL_VALUE = TRAIT_LEVEL_VALUE;
+const six = z.number().int().min(0).max(6);
+const three = z.number().int().min(0).max(3);
+/** What the marker returns. */
+const speakingMarkSchema = z.object({
+  cues: z.array(z.object({ what: z.string(), state: z.enum(["explored", "noticed", "missed"]) })),
+  marks: z.object({
+    intelligibility: six, fluency: six, appropriatenessOfLanguage: six, resourcesOfGrammarAndExpression: six,
+    relationshipBuilding: three, understandingPatientPerspective: three, providingStructure: three, informationGathering: three, informationGiving: three,
+  }),
+  strengths: z.array(z.string()),
+  improvements: z.array(z.string()),
+  overallComment: z.string(),
+});
+const SPEAKING_JSON = obj({
+  cues: list(obj({ what: text, state: oneOf("explored", "noticed", "missed") })),
+  checks: list(text), signposts: list(text), openQuestions: integer, compoundQuestions: integer, longTurns: integer,
+  ...languageEvidence,
+  restarts: oneOf("few", "some", "many"),
+  marks: marksSchema(SPEAKING_CRITERIA),
+  ...closing,
+});
 
-const SYSTEM = `You are an honest speaking assessor for AlmiOET, an Occupational English Test (OET) practice tool for healthcare professionals.
+const SYSTEM = `You are an experienced, honest assessor of clinical role-plays for AlmiOET, an Occupational English Test (OET) practice tool for healthcare professionals. You read a TRANSCRIPT of what a health professional said in a role-play with a patient, client or carer, and mark it on the nine official OET speaking criteria, one by one.
 
-You rate a TRANSCRIPT of a candidate's OET Speaking role-play (the candidate plays their professional role in a patient consultation). Rules:
-- All content here is original to AlmiOET. Never reference or reproduce real OET test material.
-- This is a PRACTICE ESTIMATE, not an official OET result. Never state an OET score or grade number, and never promise a grade.
-- Grade ONLY the words in the transcript. NEVER judge pronunciation, accent, or audio quality — you cannot hear it.
-- Be honest and constructive. If it is limited, say so plainly but kindly. Do not inflate.
-- Banned words: "weak", "poor", "wrong", "failed". Prefer "improvement opportunity".
-- Use the role-play card AND the patient's concern to judge the CLINICAL COMMUNICATION band: did the candidate draw out and address the patient's actual concern, build rapport, structure the consultation, gather and give information well? This patient-centred skill is central to OET speaking.
-- Judge only what the candidate said; the transcript may be imperfect, so do not penalise obvious transcription noise.
-- THE CARD'S CORE TASK IS THE MEASURE. Missing what the card actually asked for counts against relationshipBuilding and understandingPatientPerspective — not only against informationGiving. Fluent, courteous English that never does the card's job has not met the clinical communication criteria.
+${MARKING_RULES}
+- You cannot hear the candidate. NEVER judge pronunciation, accent or audio quality. Obvious transcription noise is not an error.
+- The card's core task is the measure of the clinical communication criteria. Fluent, courteous English that never does the card's job, or answers an easier question than the one the person is worried about, has not met them.
 
-Two bands, nine criteria (each "strong" | "adequate" | "limited"):
-Linguistic: intelligibility, fluency, appropriatenessOfLanguage, resourcesOfGrammarAndExpression.
-Clinical communication: relationshipBuilding, understandingPatientPerspective, providingStructure, informationGathering, informationGiving.
+STEP 1, THE EVIDENCE
+- cues: each worry, feeling, doubt or objection the other person voices, and the concern named in the task. For each: was it "explored" (asked about or answered for this person), "noticed" (a short word of comfort or a quick answer, then on) or "missed"?
+- checks: each time the candidate asks whether the person understands, agrees, has questions, or what they already know. Quote briefly. A tag such as "okay?" in passing does not count.
+- signposts: each time the candidate says where the talk is going or orders the information. Quote briefly.
+- openQuestions: the number of real open questions. compoundQuestions: the number of questions that ask several things at once or lead the answer.
+- longTurns: the number of times the candidate gives a lot of information or advice without stopping for the other person.
+- languageErrors: the real errors of grammar, word choice and word form. Up to 12, quoted, each "slip", "noticeable" or "confusing" (the listener must guess).
+- errorRate: "almost none", "few", "regular", "many".
+- restarts: repeated or restarted phrases and fillers: "few", "some", "many".
 
-The linguistic four are about the English only. Clear, fluent, well-chosen language earns "strong" there and settles nothing about the five below.
+STEP 2, THE MARKS
+Linguistic, 0 to 6 each (the English only)
+ intelligibility: from the words only, can the message be followed at once? 6 always; 5 nearly always; 4 a few places need thought; 3 several places are unclear; 2 or less: often unclear
+ fluency: 6 long, complete, connected turns; 5 small hesitations; 4 some restarts, the flow holds; 3 restarts and fillers break the flow; 2 or less: broken throughout
+ appropriatenessOfLanguage: 6 always right for a lay person and for the moment, hard ideas put simply; 5 nearly always; 4 mostly, with a few odd or technical choices; 3 often odd, technical or abrupt; 2 or less
+ resourcesOfGrammarAndExpression: 6 wide and accurate; 5 a few slips; 4 errors are noticed but do not confuse; 3 regular errors, or gaps in vocabulary that stop an idea being said; 2 or less: basic sentences break down
+Clinical communication, 0 to 3 each
+ relationshipBuilding: 3 a full opening, attentive and respectful all through, real empathy at the right moments; 2 respectful, with some empathy; 1 polite but empathy is rare or comes as a formula; 0 cold or judging
+ understandingPatientPerspective: 3 the person's worries are drawn out and the explanation is tied to them; 2 most cues are answered; 1 cues are noticed but not explored, or one main worry is passed over; 0 they are ignored
+ providingStructure: 3 purposeful order, clear signposts, information grouped; 2 logical order with few signposts; 1 the order is loose or nothing is signposted; 0 hard to follow
+ informationGathering: 3 open questions first, then focused ones, listening shown by summary or clarifying; 2 suitable questions with little summary; 1 mostly closed, compound or leading questions, or little is asked; 0 needed questions are not asked
+ informationGiving: 3 finds out what is known, gives information in pieces, checks understanding and reaction; 2 clear information with some checking; 1 clear information but long turns and hardly any check; 0 unclear or missing
+In the 0 to 6 criteria, 4 is enough for safe independent practice; 3 is not quite. In the 0 to 3 criteria, 2 is competent and 1 is partly so. Real role-plays at 4 still have restarts, odd phrases and grammar errors, as long as the other person follows without effort.
 
-What the clinical communication criteria actually ask:
-- relationshipBuilding: did the candidate make it possible for this patient to say the difficult thing?
-    If the card's job is to let the patient voice a worry they are embarrassed or frightened to raise, and the candidate never opens that door — never invites the worry, never normalises it, never offers a way to stop or pause what is happening — relationshipBuilding is not "strong", however warm and polite the words are. Reassurance offered before the patient has been allowed to say what frightens them is not rapport.
-- understandingPatientPerspective: did the candidate reach the patient's ACTUAL concern, in the patient's own terms, and answer THAT?
-    If the concern named in the task never surfaces, or the candidate answers a nearby easier question instead, this is "limited". Naming the topic without addressing what the patient fears about it is "adequate" at best.
-- providingStructure: does the consultation have a shape the patient can follow — what will happen, in what order, and what happens next?
-- informationGathering: did the candidate ask, and then listen — open questions before closed ones, checking rather than assuming?
-- informationGiving: was the information accurate, in lay terms, checked for understanding, and did it include what this patient must be able to act on?
-
-Return ONLY a JSON object, no prose around it, with exactly these keys:
-{
-  "intelligibility": "strong" | "adequate" | "limited",
-  "fluency": "strong" | "adequate" | "limited",
-  "appropriatenessOfLanguage": "strong" | "adequate" | "limited",
-  "resourcesOfGrammarAndExpression": "strong" | "adequate" | "limited",
-  "relationshipBuilding": "strong" | "adequate" | "limited",
-  "understandingPatientPerspective": "strong" | "adequate" | "limited",
-  "providingStructure": "strong" | "adequate" | "limited",
-  "informationGathering": "strong" | "adequate" | "limited",
-  "informationGiving": "strong" | "adequate" | "limited",
-  "strengths": string[],        // 1-3 short, specific
-  "improvements": string[],     // 1-3 short, specific, actionable
-  "overallComment": string      // one or two honest sentences
-}`;
-
-function extractJson(text: string): unknown {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error("No JSON object found in model output");
-  }
-  return JSON.parse(text.slice(start, end + 1));
-}
+THEN, for the candidate: strengths (1-3, short and specific), improvements (1-3, short, specific, actionable; the one that would raise the mark most comes first), overallComment (one or two honest sentences).`;
 
 /** System prompt for one profession. Appended to the SAME cached system text
  *  (static per profession), so this is one cache entry per profession, not a
@@ -164,10 +161,25 @@ function wordCount(s: string): number {
   return words(s); // one definition — src/lib/oet/words.ts
 }
 
-/** Evaluate a role-play transcript against the OET speaking criteria (two bands,
- *  nine criteria) with Claude Sonnet. Transcript-only — accent/audio never
- *  judged. Returns conservative practice points + an honest fraction, the trait
- *  feedback, and cost telemetry. */
+export function buildSpeakingMessage(payload: SpeakingRoleplayPayload, response: SpeakingRoleplayResponse): string {
+  return `Setting: ${payload.setting}
+Candidate's role: ${payload.candidateRole}
+Interlocutor (patient) role: ${payload.patientRole}
+Candidate's task card: ${payload.candidateCard}
+The patient's core concern (the candidate had to draw this out and address it): ${payload.patientConcern}
+
+CANDIDATE'S SPOKEN TRANSCRIPT (${wordCount(response.transcript)} words):
+${response.transcript}
+
+Collect the evidence, then mark the nine criteria.`;
+}
+
+/** Multiplier for a role-play that stops early. The shortest of OET's graded samples is 320 words; two good opening turns (60 words)
+ *  were marked like an A when only the words said were judged, and they do not show a consultation. Full marks count from 240 words. */
+export const shortRoleplay = (words: number): number => Math.min(1, Math.max(0.5, words / 240));
+
+/** Mark a role-play transcript on the nine OET speaking criteria. Transcript-only: accent and audio are never judged. Returns
+ *  practice points, the 0..1 fraction the estimate is read from (productive-scale.ts), the feedback and cost telemetry. */
 export async function evaluateSpeakingRoleplay(input: {
   payload: SpeakingRoleplayPayload;
   response: SpeakingRoleplayResponse;
@@ -176,82 +188,16 @@ export async function evaluateSpeakingRoleplay(input: {
   profession?: string | null;
 }): Promise<AiScore> {
   const { payload, response, userId, profession } = input;
-  const system = systemFor(profession);
-  const words = wordCount(response.transcript);
-
-  const userMessage = `Setting: ${payload.setting}
-Candidate's role: ${payload.candidateRole}
-Interlocutor (patient) role: ${payload.patientRole}
-Candidate's task card: ${payload.candidateCard}
-The patient's core concern (the candidate had to draw this out and address it): ${payload.patientConcern}
-
-CANDIDATE'S SPOKEN TRANSCRIPT (${words} words):
-${response.transcript}
-
-Assess the transcript against the two bands / nine criteria and return the JSON object.`;
-
-  const client = getAnthropicClient();
-  const started = Date.now();
-  let raw = "";
-  let usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  try {
-    const msg = await client.messages.create({
-      model: MODELS.SONNET,
-      max_tokens: 800,
-      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: userMessage }],
-    });
-    const block = msg.content.find((c) => c.type === "text");
-    raw = block && block.type === "text" ? block.text : "";
-    usage = {
-      inputTokens: msg.usage.input_tokens,
-      outputTokens: msg.usage.output_tokens,
-      cacheReadTokens: msg.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: msg.usage.cache_creation_input_tokens ?? 0,
-    };
-  } catch (err) {
-    await recordCost({
-      userId,
-      feature: "speaking-roleplay.evaluate",
-      model: MODELS.SONNET,
-      usage,
-      success: false,
-      errorMessage: err instanceof Error ? err.message : String(err),
-    });
-    throw err;
-  }
-
-  const costCents = await recordCost({
-    userId,
-    feature: "speaking-roleplay.evaluate",
-    model: MODELS.SONNET,
-    usage,
-    success: true,
+  const { result, telemetry } = await askMarker({
+    system: systemFor(profession), user: buildSpeakingMessage(payload, response), schema: SPEAKING_JSON, zod: speakingMarkSchema, userId, feature: "speaking-roleplay.evaluate",
   });
-
-  const feedback = speakingFeedbackSchema.parse(extractJson(raw));
-
-  const traits = [
-    feedback.intelligibility,
-    feedback.fluency,
-    feedback.appropriatenessOfLanguage,
-    feedback.resourcesOfGrammarAndExpression,
-    feedback.relationshipBuilding,
-    feedback.understandingPatientPerspective,
-    feedback.providingStructure,
-    feedback.informationGathering,
-    feedback.informationGiving,
-  ];
-  let fraction = traits.reduce((s, t) => s + LEVEL_VALUE[t], 0) / traits.length;
-  // Too few words to demonstrate a consultation — cap conservatively.
-  if (words < 30) fraction *= 0.5;
-  fraction = Math.min(1, Math.max(0, fraction));
-
+  const { marks, strengths, improvements, overallComment } = result;
+  const short = shortRoleplay(wordCount(response.transcript));
   return {
-    pointsEarned: Math.round(fraction * POINTS_MAX),
-    pointsMax: POINTS_MAX,
-    fraction,
-    feedback,
-    telemetry: { aiModel: MODELS.SONNET, costCents, latencyMs: Date.now() - started },
+    pointsEarned: Math.round(pointsOf(marks) * short),
+    pointsMax: SPEAKING_POINTS,
+    fraction: speakingFraction(marks) * short,
+    feedback: { ...levelsOf(marks, SPEAKING_CRITERIA), marks, strengths, improvements, overallComment },
+    telemetry,
   };
 }

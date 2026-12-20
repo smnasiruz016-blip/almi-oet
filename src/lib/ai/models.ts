@@ -8,6 +8,9 @@ export const MODELS = {
   // the dual-persona engine. Best quality/cost balance for structured-output
   // graders and in-character conversation.
   SONNET: "claude-sonnet-4-6",
+  // RR-472b (20 Dec 2026) · marks Writing and Speaking. On OET's 38 published samples it tells the
+  // grades apart better than 4.6 with the same instructions, and its tokens cost a third less.
+  MARKER: "claude-sonnet-5-5",
 } as const;
 
 export type ModelId = (typeof MODELS)[keyof typeof MODELS];
@@ -38,5 +41,12 @@ export const PRICING_USD_PER_MTOK: Record<
     output: 15.0,
     cacheRead: 0.3,
     cacheWrite5m: 3.75,
+  },
+  // platform.claude.com/docs/en/models/sonnet-5-5/overview, read 20 Dec 2026
+  "claude-sonnet-5-5": {
+    input: 2.0,
+    output: 10.0,
+    cacheRead: 0.1,
+    cacheWrite5m: 2.5,
   },
 };

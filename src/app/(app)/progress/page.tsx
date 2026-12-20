@@ -19,7 +19,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { buildProgress } from "@/lib/oet/progress";
 import { formatDateUTC } from "@/lib/format-date";
-import { BELOW_PUBLISHED_BANDS, OET_BENCHMARK_B, formatRange } from "@/lib/oet/scale";
+import { BELOW_PUBLISHED_BANDS, gradeText, OET_BENCHMARK_B, formatRange } from "@/lib/oet/scale";
 import { PROFESSIONS, professionLabel } from "@/lib/oet/professions";
 import { track } from "@/lib/analytics/track";
 import { ScoreChart } from "@/components/oet/ScoreChart";
@@ -101,7 +101,7 @@ export default async function ProgressPage() {
                     data-testid="progress-grade"
                     className="rounded-full bg-almi-coral/10 px-2.5 py-0.5 text-sm font-bold text-almi-coral-deep"
                   >
-                    Grade {c.latest.grade}
+                    {gradeText(c.latest)}
                   </span>
                 ) : (
                   <span
@@ -189,7 +189,7 @@ export default async function ProgressPage() {
                   {r.score ? (
                     <>
                       {formatRange([r.score.lo, r.score.hi])} ·{" "}
-                      {r.score.grade ? `Grade ${r.score.grade}` : BELOW_PUBLISHED_BANDS} ·{" "}
+                      {gradeText(r.score)} ·{" "}
                     </>
                   ) : (
                     // An older row with no stored estimate must not break the page.

@@ -26,7 +26,7 @@
  * cannot drift.
  */
 import type { ExerciseRow } from "@/lib/oet/pool";
-import { BELOW_PUBLISHED_BANDS, formatRange } from "@/lib/oet/scale";
+import { gradeText, formatRange } from "@/lib/oet/scale";
 
 const STATUS_LABEL: Record<ExerciseRow["status"], string> = {
   SCORED: "Done",
@@ -84,7 +84,7 @@ export function ExerciseList({
                 {ex.latest ? (
                   <>
                     Latest {formatRange([ex.latest.lo, ex.latest.hi])}
-                    {ex.latest.grade ? ` · Grade ${ex.latest.grade}` : ` · ${BELOW_PUBLISHED_BANDS}`}
+                    {` · ${gradeText(ex.latest)}`}
                     {ex.best && ex.best.at.getTime() !== ex.latest.at.getTime()
                       ? ` · best ${formatRange([ex.best.lo, ex.best.hi])}`
                       : ""}

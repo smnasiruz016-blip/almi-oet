@@ -1,26 +1,24 @@
 // WRITING — clinical letter (per-profession, AI).
 //
 // The candidate reads case notes and writes a profession-specific letter
-// (referral / transfer / discharge / advice), 180–200 words. An AI rater returns
-// qualitative TRAIT levels against the SIX official OET writing criteria plus
-// honest, constructive notes. The trait read is converted to conservative
-// practice points and an honest 0–500 estimate — never a real OET score.
+// (referral / transfer / discharge / advice), 180–200 words. An AI rater collects
+// evidence, then gives each of the SIX official OET writing criteria its own mark
+// (criteria.ts). The marks become conservative practice points and an honest
+// 0–500 estimate — never a real OET score.
 //
 // The big difference from a generic writing grader: the rater is given the CASE
 // NOTES as well as the letter, and judges whether the candidate selected the
 // RIGHT clinical information for the recipient and used the correct letter genre
 // — clinical relevance, not just language.
 //
-// Structured output: we ask for a JSON object and validate it with Zod AFTER
-// parsing (the Anthropic structured-output endpoint rejects min/max/items, so we
-// keep the request plain and enforce shape in code).
+// The AI call itself, and why its answer is always readable: mark.ts.
 
 import { z } from "zod";
 import { words } from "@/lib/oet/words";
 import { LETTER_TYPES } from "@/lib/oet/types";
-import { TRAIT_LEVELS, TRAIT_LEVEL_VALUE } from "@/lib/oet/trait-levels";
-import { getAnthropicClient, recordCost } from "@/lib/ai/anthropic-client";
-import { MODELS } from "@/lib/ai/models";
+import { TRAIT_LEVELS } from "@/lib/oet/trait-levels";
+import { levelsOf, pointsOf, writingFraction, WRITING_CRITERIA, WRITING_POINTS } from "@/lib/oet/criteria";
+import { askMarker, closing, languageEvidence, list, marksSchema, MARKING_RULES, obj, oneOf, text } from "@/lib/oet/tasks/mark";
 import { professionGrading, professionHeading } from "@/lib/oet/profession-grading";
 
 /** B2 (29 Oct 2026) · an original model letter for the item, with why it is written so — optional: most items have none yet.
@@ -70,6 +68,7 @@ export const writingFeedbackSchema = z.object({
   genreAndStyle: TRAIT, // correct letter genre + register for the recipient
   organisationAndLayout: TRAIT, // logical paragraphing, salutation, sign-off
   language: TRAIT, // grammar, vocabulary, spelling, punctuation
+  marks: z.record(z.string(), z.number()).optional(), // RR-472b: the mark behind each word; absent on older results
   strengths: z.array(z.string()),
   improvements: z.array(z.string()),
   overallComment: z.string(),
@@ -84,10 +83,27 @@ export type AiScore = {
   telemetry: { aiModel: string; costCents: number; latencyMs: number };
 };
 
-const POINTS_MAX = 18; // 6 criteria × 3 trait levels
-// The level values are shared with Speaking — see src/lib/oet/trait-levels.ts
-// for why they are not defined here any more.
-const LEVEL_VALUE = TRAIT_LEVEL_VALUE;
+const mark = (max: number) => z.number().int().min(0).max(max);
+/** What the marker returns. */
+const writingMarkSchema = z.object({
+  requests: z.array(z.object({ what: z.string(), state: z.enum(["clear", "vague", "missing"]) })),
+  keyMissing: z.array(z.string()),
+  inaccurate: z.array(z.string()),
+  irrelevant: z.array(z.string()),
+  marks: z.object({
+    purpose: mark(3), content: mark(7), concisenessAndClarity: mark(7), genreAndStyle: mark(7), organisationAndLayout: mark(7), language: mark(7),
+  }),
+  strengths: z.array(z.string()),
+  improvements: z.array(z.string()),
+  overallComment: z.string(),
+});
+const WRITING_JSON = obj({
+  requests: list(obj({ what: text, state: oneOf("clear", "vague", "missing") })),
+  keyMissing: list(text), inaccurate: list(text), irrelevant: list(text),
+  ...languageEvidence,
+  marks: marksSchema(WRITING_CRITERIA),
+  ...closing,
+});
 
 const LETTER_TYPE_HINT: Record<WritingLetterPayload["letterType"], string> = {
   referral: "a referral letter (asking another professional to take on or assess the patient)",
@@ -98,44 +114,40 @@ const LETTER_TYPE_HINT: Record<WritingLetterPayload["letterType"], string> = {
   request: "a request letter (asking another professional or organisation for one specific action that is not a referral)",
 };
 
-const SYSTEM = `You are an honest writing assessor for AlmiOET, an Occupational English Test (OET) practice tool for healthcare professionals.
+const SYSTEM = `You are an experienced, honest assessor of clinical letters for AlmiOET, an Occupational English Test (OET) practice tool for healthcare professionals. A candidate wrote a letter from case notes. You mark it on the SIX official OET writing criteria, one by one.
 
-You rate a candidate's OET Writing task: a profession-specific clinical letter written from case notes. Judge it against the SIX official OET writing criteria. Rules:
-- All content here is original to AlmiOET. Never reference or reproduce real OET test material.
-- This is a PRACTICE ESTIMATE, not an official OET result. Never state an OET score or band number, and never promise a grade.
-- Be honest and constructive. If the letter is limited, say so plainly but kindly. Do not inflate.
-- Banned words: "weak", "poor", "wrong", "failed". Prefer "improvement opportunity".
-- Judge CLINICAL RELEVANCE using the case notes: did the candidate select the information the reader needs, leave out irrelevant detail, and match the correct letter genre and the recipient's needs? This — not just language — is central to OET writing.
+${MARKING_RULES}
 - Judge only the letter the candidate wrote; do not invent clinical facts beyond the case notes.
-- SAFETY IS PURPOSE, NOT ONLY CONTENT. When the case notes carry information the reader needs in order to stay safe, a letter that leaves it out has not done the job it exists to do. Record that against "purpose" as well as "content". Do not file it under "content" alone and leave "purpose" strong.
 
-The six criteria:
-- purpose: is the purpose of the letter clear immediately to the reader — and does the letter actually DO the job the task set?
-    Ask: could this reader act correctly on this letter without having to ask a further question? If not, purpose is not "strong".
-    A letter whose task is to keep someone safe at home has not achieved its purpose if it omits the safety information the case notes carry — how to use equipment safely, what must be avoided, which warning signs need contact the same day. That is a failure of PURPOSE. A reader would put the letter down without the one thing it existed to tell them.
-    Where the case notes explicitly require something to be conveyed — red-flag symptoms, what warrants same-day contact, what to stop, continue or finish — saying it vaguely is not saying it. "Call if you are worried", "watch out for any changes", "follow the advice you were given" name nothing the reader can act on. Vagueness of that kind counts against purpose AND concisenessAndClarity, not against content alone.
-    "strong" means: the reader knows who this is about, what has happened, what they must now do, and what would make them act urgently.
-- content: is the relevant clinical information selected and accurate, with irrelevant detail left out?
-    Selection is judged in BOTH directions: including what the reader does not need, and omitting what they do. An omission that is also safety-critical is recorded here AND under purpose — one fault, two criteria, because it damages both.
-- concisenessAndClarity: is it appropriately concise and clear, without unnecessary content?
-    Clarity is measured by what the reader can act on, not by sentence length. A short, smooth sentence that leaves the required instruction unspecific is a clarity fault, not a virtue.
-- genreAndStyle: correct letter genre, register and tone for this recipient?
-- organisationAndLayout: logical paragraphing, salutation and sign-off?
-- language: grammar, vocabulary, spelling, punctuation.
-    This criterion is about the English only. Fluent, accurate, well-formed prose earns "strong" here and settles nothing about the five criteria above.
+STEP 1, THE EVIDENCE
+- requests: what the notes say the reader must DO or know next (the plan, the requests, the follow-up, what needs contact the same day). For each: is it in the letter "clear", "vague" or "missing"? Where the notes name a warning sign or an instruction, "call if you are worried" is vague.
+- keyMissing: other facts the reader needs to understand this case that are not in the letter (what happened, when, results, medicines and doses, risks). Not small details.
+- inaccurate: statements in the letter that the notes contradict or do not contain: a changed date, dose, sequence, who does what, an invented finding, a misunderstood instruction. Compare line by line. Quote the letter briefly.
+- irrelevant: details this reader does not need or already knows.
+- languageErrors: the real errors of grammar, word choice, word form, missing words and spelling. Give up to 10, quoted, each "slip" (unnoticed by a busy reader), "noticeable" (the reader notices, meaning is clear) or "confusing" (the reader must stop or could misread).
+- errorRate: errors in the whole letter: "almost none", "few", "regular" (about one in most sentences), "many".
 
-Return ONLY a JSON object, no prose around it, with exactly these keys:
-{
-  "purpose": "strong" | "adequate" | "limited",
-  "content": "strong" | "adequate" | "limited",
-  "concisenessAndClarity": "strong" | "adequate" | "limited",
-  "genreAndStyle": "strong" | "adequate" | "limited",
-  "organisationAndLayout": "strong" | "adequate" | "limited",
-  "language": "strong" | "adequate" | "limited",
-  "strengths": string[],        // 1-3 short, specific
-  "improvements": string[],     // 1-3 short, specific, actionable
-  "overallComment": string      // one or two honest sentences
-}`;
+STEP 2, THE MARKS
+purpose, 0 to 3
+ 3 the reason for writing is clear in the opening lines, specific to this case, and opened out into exact requests later
+ 2 clear early, but general, or the requests are only partly spelled out
+ 1 found only by reading on, or misses what the letter is really for, or leaves out something the reader needs to keep the patient safe, or misunderstands who the reader is
+ 0 not there
+content, 0 to 7
+ 7 every key fact and request, all accurate; 6 one small omission; 5 the key facts are there and accurate, some lesser ones missing
+ 4 a request or a key fact is missing or vague, or one fact is not accurate; 3 several of these, or one that could change the reader's action; 2 or less: the case cannot be understood or is seriously misreported
+concisenessAndClarity, 0 to 7
+ 7 only what this reader needs, summarised; 6 almost; 5 some unneeded detail that does not get in the way
+ 4 unneeded detail, repetition or length slows the reader; 3 the main points are hard to find; 2 or less: hardly summarised
+genreAndStyle, 0 to 7
+ 7 exact professional tone for this reader, terms and abbreviations suited to them; 5 right tone with small lapses; 4 repeated lapses: too casual, too humble, judgemental, or ignores what the reader already knows; 3 or less: the register does not suit a clinical letter
+organisationAndLayout, 0 to 7
+ 7 paragraphs each with one job, in the order this reader needs, the important things easy to see, full letter layout; 5 sensible order and standard layout with a paragraph that mixes or drifts; 4 the order or the paragraphing makes the reader search, or layout parts are missing; 3 or less: disjointed
+language, 0 to 7 (the English only)
+ 7 wide, precise, hardly an error; 6 a few slips; 5 errors are noticed but never confuse; 4 regular errors, or one or two that confuse; 3 errors in most sentences or several that confuse; 2 or less: often hard to understand
+For the five 0 to 7 criteria, 5 is safe, usable professional work that still has faults; 4 is not quite that. Real letters at 5 usually leave out some lesser facts, run long and contain language errors, as long as the reader gets the right picture.
+
+THEN, for the candidate: strengths (1-3, short and specific), improvements (1-3, short, specific, actionable; the one that would raise the mark most comes first), overallComment (one or two honest sentences).`;
 
 /** The system prompt for one profession. The profession block is appended to the
  *  SAME cached system text (it is static per profession), so this costs one cache
@@ -154,15 +166,6 @@ ${grading.writingContext}
 Judge "content", "genreAndStyle" and clinical relevance against THESE professional norms — not generic ones. A letter that reads well but selects the wrong information for this reader, or uses the wrong register for this profession, has not met the criteria.`;
 }
 
-function extractJson(text: string): unknown {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error("No JSON object found in model output");
-  }
-  return JSON.parse(text.slice(start, end + 1));
-}
-
 /** The letter's length, counted the one way this project counts words.
  *
  *  🔴 It used to split on whitespace and count everything, so a bare dash was a
@@ -174,31 +177,12 @@ export function wordCount(s: string): number {
   return words(s);
 }
 
-/** Multiplier applied to the trait fraction for length.
+/** Multiplier for a letter that is too SHORT: at well under half the task's length there is not enough writing to show the criteria.
  *
- *  The two directions are deliberately NOT symmetrical in strength, because the
- *  faults are not equivalent:
- *
- *  UNDER-length keeps a firm 0.6 floor. A letter at well under half the task
- *  length cannot demonstrate the six criteria at all — there is not enough
- *  writing to judge, so the trait read itself is unreliable.
- *
- *  OVER-length is a 0.85 NUDGE, not a second full penalty. The model already
- *  sees the exact word count and the expected range, and "concisenessAndClarity"
- *  is one of the six criteria — so it prices over-length once on its own. This
- *  multiplier only adds the bit the trait average understates. Measured on the
- *  fixture set: a 321-word letter with otherwise strong traits scored 0.816
- *  before any multiplier; at 0.6 it fell to band E, level with a letter that
- *  omitted half the handover, which is harsher than an OET assessor would be.
- *  At 0.85 it lands mid-range — penalised, but still clearly above a letter that
- *  failed on content and register.
- *
- *  Moderate over-length (inside 1.5×) takes no code penalty at all and is left
- *  entirely to the conciseness criterion. */
-export function lengthPenalty(words: number, wordMin: number, wordMax: number): number {
-  if (words < wordMin * 0.6) return 0.6; // too short to demonstrate the criteria
-  if (words > wordMax * 1.5) return 0.85; // nudge on top of the model's own conciseness read
-  return 1;
+ *  Over-length has no multiplier any more (it was 0.85 above 300 words). The marker is told the word count and prices length under
+ *  "concisenessAndClarity"; OET gave B to several samples well over the limit, and the scale is calibrated without a second penalty. */
+export function lengthPenalty(words: number, wordMin: number): number {
+  return words < wordMin * 0.6 ? 0.6 : 1;
 }
 
 /** Build the exact system + user messages the grader sends. Exported so a proof
@@ -224,13 +208,12 @@ ${payload.caseNotes}
 CANDIDATE'S LETTER:
 ${response.text}
 
-Assess the letter against the six criteria and return the JSON object.`,
+Collect the evidence, then mark the six criteria.`,
   };
 }
 
-/** Evaluate a clinical letter against the six OET writing criteria with Claude
- *  Sonnet. Returns conservative practice points + an honest fraction (mapped to a
- *  0–500 estimate by the caller), the trait feedback, and cost telemetry. */
+/** Mark a clinical letter on the six OET writing criteria. Returns practice points, the 0..1 fraction the estimate is read from
+ *  (productive-scale.ts), the feedback and cost telemetry. */
 export async function evaluateWritingLetter(input: {
   payload: WritingLetterPayload;
   response: WritingLetterResponse;
@@ -242,66 +225,16 @@ export async function evaluateWritingLetter(input: {
 }): Promise<AiScore> {
   const { payload, response, userId, profession } = input;
   const { system, userMessage } = buildWritingPrompt({ payload, response, profession });
-  const words = wordCount(response.text);
-
-  const client = getAnthropicClient();
-  const started = Date.now();
-  let raw = "";
-  let usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  try {
-    const msg = await client.messages.create({
-      model: MODELS.SONNET,
-      max_tokens: 700,
-      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: userMessage }],
-    });
-    const block = msg.content.find((c) => c.type === "text");
-    raw = block && block.type === "text" ? block.text : "";
-    usage = {
-      inputTokens: msg.usage.input_tokens,
-      outputTokens: msg.usage.output_tokens,
-      cacheReadTokens: msg.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: msg.usage.cache_creation_input_tokens ?? 0,
-    };
-  } catch (err) {
-    await recordCost({
-      userId,
-      feature: "writing-letter.evaluate",
-      model: MODELS.SONNET,
-      usage,
-      success: false,
-      errorMessage: err instanceof Error ? err.message : String(err),
-    });
-    throw err;
-  }
-
-  const costCents = await recordCost({
-    userId,
-    feature: "writing-letter.evaluate",
-    model: MODELS.SONNET,
-    usage,
-    success: true,
+  const { result, telemetry } = await askMarker({
+    system, user: userMessage, schema: WRITING_JSON, zod: writingMarkSchema, userId, feature: "writing-letter.evaluate",
   });
-
-  const feedback = writingFeedbackSchema.parse(extractJson(raw));
-
-  const traits = [
-    feedback.purpose,
-    feedback.content,
-    feedback.concisenessAndClarity,
-    feedback.genreAndStyle,
-    feedback.organisationAndLayout,
-    feedback.language,
-  ];
-  let fraction = traits.reduce((s, t) => s + LEVEL_VALUE[t], 0) / traits.length;
-  fraction *= lengthPenalty(words, payload.wordMin, payload.wordMax);
-  fraction = Math.min(1, Math.max(0, fraction));
-
+  const { marks, strengths, improvements, overallComment } = result;
+  const short = lengthPenalty(wordCount(response.text), payload.wordMin);
   return {
-    pointsEarned: Math.round(fraction * POINTS_MAX),
-    pointsMax: POINTS_MAX,
-    fraction,
-    feedback,
-    telemetry: { aiModel: MODELS.SONNET, costCents, latencyMs: Date.now() - started },
+    pointsEarned: Math.round(pointsOf(marks) * short),
+    pointsMax: WRITING_POINTS,
+    fraction: writingFraction(marks) * short,
+    feedback: { ...levelsOf(marks, WRITING_CRITERIA), marks, strengths, improvements, overallComment },
+    telemetry,
   };
 }
