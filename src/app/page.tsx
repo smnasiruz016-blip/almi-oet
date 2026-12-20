@@ -14,6 +14,21 @@ import { track } from "@/lib/analytics/track";
 import { ContentCounts } from "@/components/oet/ContentCounts";
 import { CompareSection } from "@/components/home/CompareSection";
 import { SUBTEST_COPY } from "@/lib/oet/subtest-copy";
+import { BySignIn } from "@/components/home/BySignIn";
+
+// RR-495 A4/A5: what a signed-in learner sees in place of the offer and the "Log in" link (their 48 hours began at sign-up).
+const PRICE_SIGNED_IN = "$12/month unlocks everything, cancel anytime";
+const TASTE_LINE = "Try free for 48 hours — no card. Then $12/month, cancel anytime";
+const COST_ANSWER_SIGNED_IN =
+  "$12 per month unlocks everything — every set, AI feedback on Writing and Speaking, full mocks, model letters and role-plays, and the full vocabulary. Monthly only, cancel anytime from your account.";
+const GoPractise = () => (
+  <Link
+    href="/practice"
+    className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-almi-coral/30"
+  >
+    Go to your practice →
+  </Link>
+);
 
 // Re-render hourly so newly approved testimonials appear without a redeploy.
 export const revalidate = 3600;
@@ -65,7 +80,7 @@ const PRICING_LINES = [
   "A 0–500 estimate and a grade of A, B, C+ or C per sub-test, shown as ranges",
   "All 12 professions — Nursing, Medicine, Pharmacy and more",
   "Original practice material — never copied from OET",
-  "Try free for 48 hours — no card. Then $12/month, cancel anytime",
+  TASTE_LINE,
 ] as const;
 
 const FAQ = [
@@ -205,18 +220,26 @@ export default function Home() {
               and Speaking tailored to your profession, so you know what to work on next.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link
-                href="/signup"
-                className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-almi-coral/30"
-              >
-                Try free for 48 hours — no card
-              </Link>
-              <Link href="/login" className="text-sm font-medium text-almi-coral hover:underline">
-                Already have an account? Log in →
-              </Link>
+              <BySignIn
+                signedIn={<GoPractise />}
+                signedOut={
+                  <>
+                    <Link
+                      href="/signup"
+                      className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-almi-coral/30"
+                    >
+                      Try free for 48 hours — no card
+                    </Link>
+                    <Link href="/login" className="text-sm font-medium text-almi-coral hover:underline">
+                      Already have an account? Log in →
+                    </Link>
+                  </>
+                }
+              />
             </div>
             <p className="mt-4 text-sm text-almi-text-muted">
-              Try free for 48 hours — then $12/month, cancel anytime · All four sub-tests · Original material, never copied from OET
+              <BySignIn signedOut="Try free for 48 hours — then $12/month, cancel anytime" signedIn={PRICE_SIGNED_IN} />
+              {" · All four sub-tests · Original material, never copied from OET"}
             </p>
             {/* RR-345: the true counts, read from the live bank (hourly) — never a typed number */}
             <ContentCounts className="mt-3 text-base" />
@@ -316,19 +339,26 @@ export default function Home() {
       <section className="border-t border-almi-bg-peach bg-almi-paper px-6 py-16">
         <div className="mx-auto max-w-3xl text-center">
           <h2 className="text-3xl font-semibold text-almi-ink">Simple, honest pricing</h2>
-          <p className="mt-3 text-xl font-semibold text-almi-ink">Try free for 48 hours — then $12/month, cancel anytime.</p>
+          <p className="mt-3 text-xl font-semibold text-almi-ink">
+            <BySignIn signedOut="Try free for 48 hours — then $12/month, cancel anytime." signedIn={`${PRICE_SIGNED_IN}.`} />
+          </p>
           <ul className="mx-auto mt-6 max-w-xl space-y-2 text-left text-sm text-almi-text">
             {PRICING_LINES.map((line) => (
               <li key={line} className="flex items-start gap-2">
                 <span aria-hidden className="mt-0.5 flex-shrink-0 select-none font-bold text-almi-teal">✓</span>
-                <span>{line}</span>
+                <span>{line === TASTE_LINE ? <BySignIn signedOut={line} signedIn={PRICE_SIGNED_IN} /> : line}</span>
               </li>
             ))}
           </ul>
           <div className="mt-8">
-            <Link href="/signup" className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
-              Try free for 48 hours — no card
-            </Link>
+            <BySignIn
+              signedIn={<GoPractise />}
+              signedOut={
+                <Link href="/signup" className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
+                  Try free for 48 hours — no card
+                </Link>
+              }
+            />
           </div>
           <p className="mt-4 text-sm text-almi-text-muted">
             <Link href="/pricing" className="underline hover:text-almi-ink">See full pricing</Link>
@@ -344,7 +374,9 @@ export default function Home() {
             {FAQ.map((f) => (
               <div key={f.q} className="rounded-2xl border border-almi-bg-peach bg-almi-bg p-6">
                 <dt className="text-lg font-semibold text-almi-ink">{f.q}</dt>
-                <dd className="mt-2 text-sm text-almi-text">{f.a}</dd>
+                <dd className="mt-2 text-sm text-almi-text">
+                  {f.q === "How much does AlmiOET cost?" ? <BySignIn signedOut={f.a} signedIn={COST_ANSWER_SIGNED_IN} /> : f.a}
+                </dd>
               </div>
             ))}
           </dl>
@@ -359,13 +391,18 @@ export default function Home() {
         <div className="mx-auto max-w-2xl text-center">
           <h2 className="text-3xl font-semibold text-almi-ink">Practise honestly. Walk in ready.</h2>
           <p className="mt-3 text-base text-almi-text">
-            Real OET sub-tests, honest per-sub-test estimates, original material. Try free for 48 hours —
-            no card — then $12/month.
+            Real OET sub-tests, honest per-sub-test estimates, original material.{" "}
+            <BySignIn signedOut="Try free for 48 hours — no card — then $12/month." signedIn={`${PRICE_SIGNED_IN}.`} />
           </p>
           <div className="mt-8">
-            <Link href="/signup" className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
-              Try free for 48 hours — no card
-            </Link>
+            <BySignIn
+              signedIn={<GoPractise />}
+              signedOut={
+                <Link href="/signup" className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
+                  Try free for 48 hours — no card
+                </Link>
+              }
+            />
           </div>
         </div>
       </section>

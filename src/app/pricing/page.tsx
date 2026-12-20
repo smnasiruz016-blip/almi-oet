@@ -71,7 +71,7 @@ export default async function PricingPage({
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(PRICING_JSON_LD) }} />
       <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-12">
         <div className="text-center">
-          <h1 className="text-4xl font-semibold text-almi-ink">Try free for 48 hours. Then $12/month.</h1>
+          <h1 className="text-4xl font-semibold text-almi-ink">{user ? "$12/month unlocks everything." : "Try free for 48 hours. Then $12/month."}</h1>
           <p className="mt-3 text-base text-almi-text-muted">
             One subscription. Honest AI feedback and full-length practice. Cancel anytime.
           </p>

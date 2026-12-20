@@ -6,6 +6,7 @@ import Link from "next/link";
 import { liveCounts } from "@/components/oet/ContentCounts";
 import { formatDateUTC } from "@/lib/format-date";
 import { tasteThenPriceLabel, priceMonthlyLabel, OFFER } from "@/lib/billing/offer";
+import { BySignIn } from "@/components/home/BySignIn";
 import { CHECKED_ON, DISCLAIMER, EXPLAINED, PROVIDERS, ROWS, type RowKey } from "@/content/comparison";
 
 const n = (x: number) => String(Math.trunc(x)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -56,7 +57,7 @@ export async function CompareSection() {
                 {ROWS.map((r) => (
                   <div key={r.key}>
                     <dt className="text-xs font-bold uppercase tracking-wider text-almi-text-muted">{r.label}</dt>
-                    <dd className="mt-0.5 text-almi-ink">{col.cells[r.key]}</dd>
+                    <dd className="mt-0.5 text-almi-ink">{col.ours && r.key === "price" ? <BySignIn signedOut={col.cells[r.key]} signedIn={priceMonthlyLabel()} /> : col.cells[r.key]}</dd>
                   </div>
                 ))}
               </dl>
@@ -105,7 +106,7 @@ export async function CompareSection() {
                   </th>
                   {columns.map((col) => (
                     <td key={col.id} className={col.ours ? "bg-almi-coral/10 px-3 py-3 font-medium text-almi-ink" : "bg-white px-3 py-3 text-almi-text"}>
-                      {col.cells[r.key]}
+                      {col.ours && r.key === "price" ? <BySignIn signedOut={col.cells[r.key]} signedIn={priceMonthlyLabel()} /> : col.cells[r.key]}
                     </td>
                   ))}
                 </tr>

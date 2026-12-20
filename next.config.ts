@@ -71,6 +71,8 @@ const nextConfig: NextConfig = {
     return [
       { source: GUIDES_PATH, destination: `${GUIDES_PATH}/index.html` },
       ...GUIDE_SLUGS.map((slug) => ({ source: `${GUIDES_PATH}/${slug}`, destination: `${GUIDES_PATH}/${slug}.html` })),
+      // RR-495: the static guide pages name no icon, so browsers ask for /favicon.ico, which answered 404. Serve the site icon.
+      { source: "/favicon.ico", destination: "/icon.svg" },
     ];
   },
 };
