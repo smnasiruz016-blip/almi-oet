@@ -329,7 +329,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   // OET scores each sub-test independently on the 0–500 scale with an A–E grade.
-  const gradeEstimate = estimateFor(attempt.subTest, run.fraction, run.feedback);
+  const gradeEstimate = estimateFor(attempt.subTest, run.fraction);
   const timeSpentSeconds =
     Number.isFinite(timeSpent) && timeSpent >= 0 ? Math.round(timeSpent) : 0;
 

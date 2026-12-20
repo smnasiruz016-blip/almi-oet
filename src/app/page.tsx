@@ -120,19 +120,19 @@ const faqJsonLd = {
 // the scale calibrated in RR-472 (productive-scale.ts), so a typical practice mark is shown for each:
 //
 //     Listening / Reading 0.85 → [350, 450] → Grade B
-//     Writing             0.50 → [220, 340] → Grade C
-//     Speaking            0.60 → [320, 440] → Grade B
+//     Writing             0.42 → [200, 300] → Grade C
+//     Speaking            0.66 → [350, 440] → Grade B
 //
 // If the engine changes, this card changes with it. That is the point.
 const SAMPLE_FRACTIONS: { name: string; subTest: OetSubTest; fraction: number }[] = [
   { name: "Listening", subTest: "LISTENING", fraction: 0.85 },
   { name: "Reading", subTest: "READING", fraction: 0.85 },
-  { name: "Writing", subTest: "WRITING", fraction: 0.5 },
-  { name: "Speaking", subTest: "SPEAKING", fraction: 0.6 },
+  { name: "Writing", subTest: "WRITING", fraction: 0.42 },
+  { name: "Speaking", subTest: "SPEAKING", fraction: 0.66 },
 ];
 
 const SAMPLE = SAMPLE_FRACTIONS.map(({ name, subTest, fraction }) => {
-  const estimate = estimateFor(subTest, fraction, null);
+  const estimate = estimateFor(subTest, fraction);
   return {
     name,
     range: formatRange([estimate.lo, estimate.hi]),

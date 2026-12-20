@@ -102,7 +102,7 @@ console.log(`\n  hamara counter: s.trim().split(/\\s+/).length — har token, ha
 console.log("\n=== 2 · US ADAD KA ASAR — lengthPenalty(words, 180, 200) ===");
 console.log("  (ye code ka hissa hai, model ki raay nahin — score par zarb hota hai)");
 for (const n of [107, 108, 179, 180, 200, 205, 250, 300, 301, 350]) {
-  const m = lengthPenalty(n, 180, 200);
+  const m = lengthPenalty(n, 180);
   const note = m === 1 ? "koi saza nahi" : m === 0.6 ? "🔴 0.6x — 40% score gaya" : "0.85x — 15% gaya";
   console.log(`  ${String(n).padStart(4)} lafz -> ${m.toFixed(2)}x   ${note}`);
 }
