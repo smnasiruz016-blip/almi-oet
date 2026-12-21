@@ -39,4 +39,12 @@ describe("RR-495 · no trial offer and no Log in for a signed-in learner on the 
     expect(src("src/app/pricing/page.tsx")).toMatch(/<h1[^>]*>\{user \? /);
     expect(src("src/components/home/CompareSection.tsx")).toMatch(/r\.key === "price" \? <BySignIn/);
   });
+
+  // RR-495b: the comparison button under the table still said "Try free for 48 hours — then $12/month" to a signed-in learner
+  it("comparison: the trial button is only in the signed-out branch", () => {
+    const c = src("src/components/home/CompareSection.tsx");
+    const jsx = c.indexOf("export async function CompareSection");
+    expect(jsx).toBeGreaterThan(0);
+    expect(outsideSignedOut(c, /\{tasteThenPriceLabel\(\)\}|href="\/signup"/g, jsx)).toEqual([]);
+  });
 });
