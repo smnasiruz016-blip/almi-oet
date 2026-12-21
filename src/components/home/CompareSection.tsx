@@ -116,13 +116,19 @@ export async function CompareSection() {
         </div>
 
         <div className="mt-8 text-center">
-          <Link
-            href="/signup"
-            data-compare-cta
-            className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep"
-          >
-            {tasteThenPriceLabel()}
-          </Link>
+          {/* RR-495b: a signed-in learner was still offered "Try free for 48 hours" here (live, 21 Dec) */}
+          <BySignIn
+            signedOut={
+              <Link href="/signup" data-compare-cta className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
+                {tasteThenPriceLabel()}
+              </Link>
+            }
+            signedIn={
+              <Link href="/practice" data-compare-cta className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-almi-coral px-7 py-3 text-base font-semibold text-almi-ink hover:bg-almi-coral-deep">
+                Go to your practice →
+              </Link>
+            }
+          />
         </div>
         <p data-compare-disclaimer className="mx-auto mt-4 max-w-3xl text-center text-xs text-almi-text-muted">
           {DISCLAIMER(checked)}
