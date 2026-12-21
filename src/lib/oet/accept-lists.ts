@@ -385,7 +385,7 @@ export const LISTENING_PART_A_ACCEPT: Record<string, Record<string, AcceptRow>> 
     g1: { label: "Pain is worst", accept: ["first thing", "mornings", "on waking"] },
     g2: { label: "Duration of symptoms", accept: ["4 months", "about four months"] },
     g3: { label: "Site indicated: in front of the", accept: ["in front of the right ear", "the right ear"] },
-    g4: { label: "Noise on opening", accept: ["a click", "clicks", "it clicks"] },
+    g4: { label: "Noise on opening", accept: ["a click", "clicks", "it clicks", "click"] }, // RR-495: a blind re-solve wrote "click"
     g5: { label: "Number of episodes of locking", accept: ["2", "two", "two times"] },
     g6: { label: "Made worse during the day by", accept: [] },
     g7: { label: "Reported by her partner at night", accept: ["grinding her teeth", "he says she grinds"] },
@@ -858,7 +858,7 @@ export const READING_PART_A_ACCEPT: Record<string, Record<string, AcceptRow>> = 
   },
   "rea-a-sharps-injury-and-exposure-to-blood": {
     // Part A — Sharps injury and exposure to blood
-    q8: { label: "scrub", accept: ["scrub it"] },
+    q8: { label: "scrub", accept: ["scrub it", "suck", "suck it", "scrub or suck", "scrub it or suck it", "scrub, suck", "scrub it, suck it", "scrub and suck"] }, // RR-495: the text forbids both ("do not scrub it and do not suck it")
     q9: { label: "plenty of water", accept: ["water"] },
     q10: { label: "a hollow needle", accept: ["hollow", "hollow needle"] },
     q11: { label: "four weeks", accept: ["4 weeks"] },

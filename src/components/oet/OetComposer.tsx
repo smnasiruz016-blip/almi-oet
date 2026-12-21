@@ -302,7 +302,7 @@ function QuestionField({
       <p className="text-sm font-medium text-almi-ink">{q.stem ?? q.label ?? q.id}</p>
       {q.options && q.options.length > 0 ? (
         <div className="mt-2 space-y-1.5">
-          {q.options.map((o) => (
+          {q.options.map((o, i) => (
             <label key={o.id} className="flex items-start gap-2 text-sm text-almi-text">
               <input
                 type="radio"
@@ -313,6 +313,9 @@ function QuestionField({
                 disabled={disabled}
                 className="mt-1"
               />
+              {/* RR-495: the instruction says "choose the answer (A, B or C)", so the options carry those letters, by
+                  position. Ids stay what the key and the explanations use; the review shows option text, never a letter. */}
+              <span className="font-semibold text-almi-ink">{String.fromCharCode(65 + i)}</span>
               <span>{o.text}</span>
             </label>
           ))}
