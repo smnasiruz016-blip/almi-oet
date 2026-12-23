@@ -5,7 +5,8 @@
   "description": "AlmiOET — AI-powered Occupational English Test (OET) practice for healthcare professionals (0–500 scale, A–E grade per sub-test, 12 professions) in the AlmiWorld family. Separate product (almioet.almiworld.com). Original content — never copied from OET/CBLA. Practice estimates only; confirm requirements with your regulator.",
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && npm run gate:all && next build",
+    "gate:webhook-product": "tsx scripts/gates/webhook-product.test.mts",
+    "build": "prisma generate && tsx scripts/gates/webhook-product.test.mts && npm run gate:all && next build",
     "db:deploy": "tsx scripts/db-deploy.mts",
     "seed:prod": "tsx scripts/seed/append.ts",
     "gate:all": "tsx scripts/gates/run.ts && tsx scripts/gates/sources.ts && tsx scripts/gates/audio.ts && tsx scripts/gates/timing.tsx && tsx scripts/gates/accept-lists.ts && tsx scripts/gates/length.ts && tsx scripts/gates/wraps.ts && tsx scripts/gates/exam-numbers.ts && tsx scripts/gates/distractor.ts && tsx scripts/gates/no-secret-shape.ts && tsx scripts/gates/claims.ts && tsx scripts/gates/title-collision.ts && tsx scripts/gates/partc-kind.ts && tsx scripts/gates/prompt-shape.ts && tsx scripts/gates/dates.ts && tsx scripts/gates/sourced-facts.ts && tsx scripts/gates/funnel.ts && tsx scripts/content/verify-bank-shape.ts && tsx scripts/validate-seed.ts && tsx scripts/gates/model-letters.ts && tsx scripts/gates/model-scripts.ts && tsx scripts/gates/rr460.tsx && tsx scripts/gates/rr465.tsx && tsx scripts/gates/rr467.tsx && tsx scripts/gates/rr472.ts && tsx scripts/gates/marker-calibration.ts",
