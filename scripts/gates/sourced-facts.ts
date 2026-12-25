@@ -4,7 +4,7 @@
  * ── WHY THIS IS NOT gate:claims ─────────────────────────────────────────────
  *
  * gate:claims measures a number in our copy against OUR OWN symbol: does the
- * page say $12 when PRICE_MONTHLY_CENTS is 1200. It cannot help with a sentence
+ * page say $15 when PRICE_MONTHLY_CENTS is 1500. It cannot help with a sentence
  * about an EXTERNAL body, because there is no symbol in this repository that
  * knows what OET does. That is not a failing of that gate; it is a different
  * question, and this is the gate for it.

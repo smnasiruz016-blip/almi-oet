@@ -3,7 +3,7 @@
  *
  * The four things the owner asked to be proven:
  *   ① a NEW user gets the taste limits (1 Reading set, 1 Listening set, 1 AI Writing, 1 Speaking; 48 hours)
- *   ② a locked mock shows the paywall ("Unlock everything — $12/month"), never a dead end
+ *   ② a locked mock shows the paywall ("Unlock everything — $15/month"), never a dead end
  *   ③ checkout carries no trial            (tests/rr345-selling-path.test.ts D4, and pinned again here)
  *   ④ an EXISTING 7-day trial user is unaffected — the taste is never asked for them
  *
@@ -158,13 +158,13 @@ describe("② a locked mock shows the paywall", () => {
     expect(startSession).not.toHaveBeenCalled();
   });
 
-  it("🔴 the mock page renders the paywall with what it unlocks and the $12 button — no dead end", async () => {
+  it("🔴 the mock page renders the paywall with what it unlocks and the $15 button — no dead end", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_only_a_fake_for_this_test_000");
     vi.stubEnv("STRIPE_PRICE_ID_MONTHLY", "price_test_monthly");
     const { default: MockStartPage } = await import("@/app/(app)/practice/mock/page");
     const html = renderToStaticMarkup(await MockStartPage());
     expect(html).toContain('data-paywall="MOCK"');
-    expect(html).toContain("Unlock everything — $12/month");
+    expect(html).toContain("Unlock everything — $15/month");
     expect(html).toContain("Full mocks across all four sub-tests");
     expect(html).not.toContain("Begin full mock");
     vi.unstubAllEnvs();

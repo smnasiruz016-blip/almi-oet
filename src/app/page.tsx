@@ -17,10 +17,10 @@ import { SUBTEST_COPY } from "@/lib/oet/subtest-copy";
 import { BySignIn } from "@/components/home/BySignIn";
 
 // RR-495 A4/A5: what a signed-in learner sees in place of the offer and the "Log in" link (their 48 hours began at sign-up).
-const PRICE_SIGNED_IN = "$12/month unlocks everything, cancel anytime";
-const TASTE_LINE = "Try free for 48 hours — no card. Then $12/month, cancel anytime";
+const PRICE_SIGNED_IN = "$15/month unlocks everything, cancel anytime";
+const TASTE_LINE = "Try free for 48 hours — no card. Then $15/month, cancel anytime";
 const COST_ANSWER_SIGNED_IN =
-  "$12 per month unlocks everything — every set, AI feedback on Writing and Speaking, full mocks, model letters and role-plays, and the full vocabulary. Monthly only, cancel anytime from your account.";
+  "$15 per month unlocks everything — every set, AI feedback on Writing and Speaking, full mocks, model letters and role-plays, and the full vocabulary. Monthly only, cancel anytime from your account.";
 const GoPractise = () => (
   <Link
     href="/practice"
@@ -106,7 +106,7 @@ const FAQ = [
   },
   {
     q: "How much does AlmiOET cost?",
-    a: "Try free for 48 hours — no card: 1 Reading set and 1 Listening set with explanations, 1 AI-scored Writing letter, 1 Speaking role-play, and the lessons. Then $12 per month unlocks everything — every set, AI feedback on Writing and Speaking, full mocks, model letters and role-plays, and the full vocabulary. Monthly only, cancel anytime from your account.",
+    a: "Try free for 48 hours — no card: 1 Reading set and 1 Listening set with explanations, 1 AI-scored Writing letter, 1 Speaking role-play, and the lessons. Then $15 per month unlocks everything — every set, AI feedback on Writing and Speaking, full mocks, model letters and role-plays, and the full vocabulary. Monthly only, cancel anytime from your account.",
   },
 ] as const;
 
@@ -238,7 +238,7 @@ export default function Home() {
               />
             </div>
             <p className="mt-4 text-sm text-almi-text-muted">
-              <BySignIn signedOut="Try free for 48 hours — then $12/month, cancel anytime" signedIn={PRICE_SIGNED_IN} />
+              <BySignIn signedOut="Try free for 48 hours — then $15/month, cancel anytime" signedIn={PRICE_SIGNED_IN} />
               {" · All four sub-tests · Original material, never copied from OET"}
             </p>
             {/* RR-345: the true counts, read from the live bank (hourly) — never a typed number */}
@@ -340,7 +340,7 @@ export default function Home() {
         <div className="mx-auto max-w-3xl text-center">
           <h2 className="text-3xl font-semibold text-almi-ink">Simple, honest pricing</h2>
           <p className="mt-3 text-xl font-semibold text-almi-ink">
-            <BySignIn signedOut="Try free for 48 hours — then $12/month, cancel anytime." signedIn={`${PRICE_SIGNED_IN}.`} />
+            <BySignIn signedOut="Try free for 48 hours — then $15/month, cancel anytime." signedIn={`${PRICE_SIGNED_IN}.`} />
           </p>
           <ul className="mx-auto mt-6 max-w-xl space-y-2 text-left text-sm text-almi-text">
             {PRICING_LINES.map((line) => (
@@ -392,7 +392,7 @@ export default function Home() {
           <h2 className="text-3xl font-semibold text-almi-ink">Practise honestly. Walk in ready.</h2>
           <p className="mt-3 text-base text-almi-text">
             Real OET sub-tests, honest per-sub-test estimates, original material.{" "}
-            <BySignIn signedOut="Try free for 48 hours — no card — then $12/month." signedIn={`${PRICE_SIGNED_IN}.`} />
+            <BySignIn signedOut="Try free for 48 hours — no card — then $15/month." signedIn={`${PRICE_SIGNED_IN}.`} />
           </p>
           <div className="mt-8">
             <BySignIn

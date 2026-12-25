@@ -5,7 +5,7 @@ import { useState } from "react";
 export function PricingCheckoutButton({
   plan,
   disabled,
-  label = "Unlock everything — $12/month",
+  label = "Unlock everything — $15/month",
 }: {
   plan: "monthly" | "yearly";
   disabled?: boolean;

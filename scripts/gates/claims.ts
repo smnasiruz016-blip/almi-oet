@@ -29,7 +29,7 @@
  *   grade letters      gradeForScore()            A, B, C+, C (and null)
  *   "0–500"            OET_MIN / OET_MAX          0, 500
  *   "10-point"         OET_STEP                   10
- *   "$12/month"        OFFER.priceMonthlyCents    1200 cents, per month
+ *   "$15/month"        OFFER.priceMonthlyCents    1500 cents, per month
  *   "7-day free trial" OFFER.trialDays            7
  *
  * Scope is USER-FACING COPY: string and JSX text under src/app/ and
@@ -220,7 +220,7 @@ for (const file of files) {
 }
 
 // ── THE PUBLISHED GUIDES (public/guides/*.html) — the OFFER rows only ──────
-// The SEO guides carry their own CTA ("Try free for 48 hours — then $12/month").
+// The SEO guides carry their own CTA ("Try free for 48 hours — then $15/month").
 // On 31 Oct 2026 all 48 of their CTAs still said "Start 7-day free trial" while
 // nothing here read them. Only the offer rows apply: the guides legitimately
 // quote OET's own published scale, which the grade row would misread.

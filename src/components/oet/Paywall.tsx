@@ -1,5 +1,5 @@
 // THE PAYWALL — owner decision 31 Oct 2026 (direct selling). Shown wherever an
-// unpaid learner meets something locked: what it unlocks, and the $12 button,
+// unpaid learner meets something locked: what it unlocks, and the $15 button,
 // in one card. Never a dead end: the button starts checkout directly, and a
 // learner who is not signed in is sent to sign up first. Phone first: one
 // column, 48px targets, no client script beyond the checkout button itself.
@@ -35,7 +35,7 @@ export function paywallHeadline(reason: PaywallReason, what?: string | null): st
   }
 }
 
-/** What $12/month unlocks — every line is something the paid plan really does. */
+/** What $15/month unlocks — every line is something the paid plan really does. */
 export const UNLOCKS = [
   "Every Reading and Listening set, with explanations",
   "AI feedback on your Writing letters and Speaking role-plays",

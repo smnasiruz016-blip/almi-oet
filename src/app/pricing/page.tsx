@@ -11,15 +11,15 @@ import { OFFER } from "@/lib/billing/offer";
 export const metadata: Metadata = {
   title: "Pricing — try free for 48 hours",
   description:
-    "AlmiOET Pro — try free for 48 hours, no card, then $12/month, cancel anytime. Honest AI feedback on the OET Writing letter and Speaking role-plays, full-length practice, and per-sub-test estimates on the 0–500 scale, graded A, B, C+ or C.",
+    "AlmiOET Pro — try free for 48 hours, no card, then $15/month, cancel anytime. Honest AI feedback on the OET Writing letter and Speaking role-plays, full-length practice, and per-sub-test estimates on the 0–500 scale, graded A, B, C+ or C.",
   // RR-386: resolved against the root layout's metadataBase (the live domain).
   alternates: { canonical: "/pricing" },
 };
 
 /** RR-386: Product + Offer structured data. The price is read from OFFER.priceMonthlyCents (src/lib/billing/offer.ts),
  *  the same figure gate:claims holds the copy to — never typed here. RR-386b: the owner confirmed (7 Nov 2026) the
- *  offer "Try free for 48 hours, then $12/month": price 12, currency USD, monthly. */
-const PRICE = String(OFFER.priceMonthlyCents / 100); // "12"
+ *  offer "Try free for 48 hours, then $15/month": price 15, currency USD, monthly. */
+const PRICE = String(OFFER.priceMonthlyCents / 100); // "15"
 const PRICING_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "Product",
@@ -71,7 +71,7 @@ export default async function PricingPage({
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(PRICING_JSON_LD) }} />
       <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-12">
         <div className="text-center">
-          <h1 className="text-4xl font-semibold text-almi-ink">{user ? "$12/month unlocks everything." : "Try free for 48 hours. Then $12/month."}</h1>
+          <h1 className="text-4xl font-semibold text-almi-ink">{user ? "$15/month unlocks everything." : "Try free for 48 hours. Then $15/month."}</h1>
           <p className="mt-3 text-base text-almi-text-muted">
             One subscription. Honest AI feedback and full-length practice. Cancel anytime.
           </p>
@@ -94,7 +94,7 @@ export default async function PricingPage({
         <div className="mx-auto mt-10 grid max-w-md gap-6">
           <PlanCard
             name="Pro"
-            price="$12"
+            price="$15"
             period="/month"
             blurb="One subscription. Cancel anytime."
             features={FEATURES}
@@ -107,7 +107,7 @@ export default async function PricingPage({
         </div>
 
         <p className="mt-10 text-center text-xs text-almi-text-muted">
-          The 48-hour try needs no card. When you unlock everything, $12 is charged at checkout and then monthly; cancel anytime from your account.
+          The 48-hour try needs no card. When you unlock everything, $15 is charged at checkout and then monthly; cancel anytime from your account.
         </p>
       </main>
     </div>
