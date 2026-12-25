@@ -6,7 +6,7 @@
  *
  * Until this file existed those three lived apart: the trial length was a const
  * in stripe.ts, the price a const in plans.ts, the AI caps a const in
- * trial-limits.ts, and the public pages said "7-day free trial" and "$12/month"
+ * trial-limits.ts, and the public pages said "7-day free trial" and "$15/month"
  * in prose. Changing the offer meant finding all of them.
  *
  * ── 🔴 WHAT THIS FILE IS NOT ────────────────────────────────────────────────
@@ -80,7 +80,7 @@ export const OFFER = {
    *  them at runtime by retrieving it and reporting unit_amount. A gate cannot
    *  reach Stripe from CI, so it holds the copy to this figure and leaves the
    *  live reconciliation to health. */
-  priceMonthlyCents: 1200,
+  priceMonthlyCents: 1500,
 
   /** AI evaluations a TRIAL may spend, per task type, for the whole trial —
    *  not per day.
@@ -103,9 +103,9 @@ export const tasteLabel = (): string => `Try free for ${OFFER.tasteHours} hours 
 export const tasteThenPriceLabel = (): string =>
   `Try free for ${OFFER.tasteHours} hours — then ${priceMonthlyLabel()}`;
 
-/** The paywall button: "Unlock everything — $12/month". */
+/** The paywall button: "Unlock everything — $15/month". */
 export const unlockLabel = (): string => `Unlock everything — ${priceMonthlyLabel()}`;
 
-/** The monthly price as the public copy writes it, e.g. "$12/month". */
+/** The monthly price as the public copy writes it, e.g. "$15/month". */
 export const priceMonthlyLabel = (): string =>
   `$${(OFFER.priceMonthlyCents / 100).toFixed(OFFER.priceMonthlyCents % 100 === 0 ? 0 : 2)}/month`;

@@ -2,7 +2,7 @@
  * The home-page comparison (owner GREEN, 31 Oct 2026): rendered with the live bank faked, it must
  *   · carry the heading, AlmiOET highlighted and first, and every named provider;
  *   · print AlmiOET's numbers FROM THE BANK (change the bank, the cells change), never a typed figure;
- *   · show the CTA "Try free for 48 hours — then $12/month" and the dated, not-affiliated line;
+ *   · show the CTA "Try free for 48 hours — then $15/month" and the dated, not-affiliated line;
  *   · say no "guarantee" anywhere; keep the page from scrolling sideways (only the table box may).
  */
 import { describe, expect, it, vi } from "vitest";
@@ -59,8 +59,8 @@ describe("home-page comparison", () => {
   it("the CTA, the price, the 48-hour taste, and the dated not-affiliated line", async () => {
     ROWS = bank(30, 40);
     const h = await html();
-    expect(h).toContain("Try free for 48 hours — then $12/month");
-    expect(h).toContain("$12/month · try free for 48 hours, no card");
+    expect(h).toContain("Try free for 48 hours — then $15/month");
+    expect(h).toContain("$15/month · try free for 48 hours, no card");
     expect(h).toContain("Information from each provider&#x27;s public website, checked 18 December 2026.");
     expect(h).toContain("Names are trademarks of their owners; AlmiOET is not affiliated with them.");
     expect(CHECKED_ON).toBe("2026-12-18");

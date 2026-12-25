@@ -135,7 +135,7 @@ export default async function AccountPage({
               className="inline-flex min-h-[40px] items-center justify-center bg-almi-coral px-4 py-2 text-sm font-semibold text-almi-ink hover:bg-almi-coral-deep"
               style={{ borderRadius: 6 }}
             >
-              Unlock everything — $12/month
+              Unlock everything — $15/month
             </Link>
           )}
         </div>

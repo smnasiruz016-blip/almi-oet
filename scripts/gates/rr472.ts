@@ -6,7 +6,7 @@
 //   M1 MOCKS       20 complete mock forms in the seed, 19 items each, no item in two forms
 //   S1 SPEAKING    the recorder pauses while the patient speaks; a mock gives no hints
 //   F1 COMPARISON  every comparison row carries a source address and the day it was read, none older than the limit
-//   T1 TASTE       48 hours and $12 a month are unchanged
+//   T1 TASTE       48 hours and $15 a month are unchanged
 //
 //   npx tsx scripts/gates/rr472.ts            → GREEN, or RED with the rule that failed
 //   npx tsx scripts/gates/rr472.ts --red=all  → each injected fault must turn it RED by its own rule
@@ -94,7 +94,7 @@ function check(w: World): string[] {
   }
 
   // T1
-  if (w.offer.tasteHours !== 48 || w.offer.priceMonthlyCents !== 1200) bad.push("T1 the 48-hour taste or the $12 price changed");
+  if (w.offer.tasteHours !== 48 || w.offer.priceMonthlyCents !== 1500) bad.push("T1 the 48-hour taste or the $15 price changed");
   return bad;
 }
 
@@ -136,7 +136,7 @@ if (process.argv.includes("--red=all")) {
     ["hints in a mock", "S1", { ...real, session: real.session.split('session.mode === "PRACTICE_SET")').join("true)") }],
     ["a comparison row with no address", "F1", { ...real, providers: real.providers.map((p, i) => (i ? p : { ...p, read: { ...p.read, price: { url: "", on: "2026-12-18" } } })) }],
     ["a comparison row gone stale", "F1", { ...real, now: Date.parse("2027-03-15") }],
-    ["the taste is changed", "T1", { ...real, offer: { tasteHours: 24, priceMonthlyCents: 1200 } }],
+    ["the taste is changed", "T1", { ...real, offer: { tasteHours: 24, priceMonthlyCents: 1500 } }],
   ];
   let missed = 0;
   for (const [name, rule, world] of faults) {

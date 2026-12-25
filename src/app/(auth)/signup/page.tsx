@@ -88,7 +88,7 @@ export default async function SignupPage({
       <h1 className="text-2xl font-semibold text-almi-ink">Create your account</h1>
       <p className="mt-2 text-sm text-almi-text-muted">
         Try free for 48 hours — no card: 1 Reading set, 1 Listening set, 1 AI-scored Writing letter,
-        1 Speaking role-play and the lessons. Then $12/month to unlock everything. Cancel anytime.
+        1 Speaking role-play and the lessons. Then $15/month to unlock everything. Cancel anytime.
       </p>
       <p className="mt-2 text-sm text-almi-text-muted">
         Practise the Occupational English Test with honest AI feedback on the 0–500 scale, graded A, B, C+ or C.
